@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Moje Biuro PWA</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <meta name="theme-color" content="#2c3e50" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- MENU BOCZNE -->
+    <aside class="sidebar">
+      <div class="sidebar-title">MOJE BIURO</div>
+      <button class="menu-btn active" data-view="dziennik">📝 Dziennik Prac</button>
+      <button class="menu-btn" data-view="wizyty">📅 Kalendarz / Wizyty</button>
+      <button class="menu-btn" data-view="remanent">📦 Remanent</button>
+      <button class="menu-btn" data-view="wyceny">💼 Wyceny</button>
+      <button class="menu-btn" data-view="notatki">🗒️ Notatki</button>
+      <div class="sidebar-spacer"></div>
+      <button class="menu-btn" data-view="backup">🔐 Kopia &amp; Ustawienia</button>
+    </aside>
+
+    <!-- GŁÓWNA TREŚĆ -->
+    <main class="main-content">
+      <!-- ==================== 1. DZIENNIK PRAC ==================== -->
+      <section id="view-dziennik" class="view-section active">
+        <div class="dziennik-grid">
+          <div class="panel-card">
+            <div class="cal-header">
+              <button class="btn btn-neutral btn-sm" id="cal-prev">◀</button>
+              <span id="cal-month-label">2026-12</span>
+              <button class="btn btn-neutral btn-sm" id="cal-next">▶</button>
+            </div>
+            <div class="cal-grid" id="cal-grid"></div>
+
+            <div class="legend-row">
+              <span class="legend-item"><span class="dot dot-przychod"></span> Przychód</span>
+              <span class="legend-item"><span class="dot dot-koszt"></span> Koszt</span>
+              <span class="legend-item"><span class="dot dot-zus"></span> ZUS</span>
+              <span class="legend-item"><span class="dot dot-inne"></span> Inne</span>
+            </div>
+
+            <div class="row-gap">
+              <button class="btn btn-neutral btn-sm" id="btn-today">📅 Dziś</button>
+              <button class="btn btn-cyan btn-sm" id="btn-monthly-report">📊 Raport m-c</button>
+              <button class="btn btn-sky btn-sm" id="btn-yearly-report">📊 Raport roczny</button>
+            </div>
+
+            <div class="row-gap">
+              <strong>Statystyki za rok:</strong>
+              <select id="dziennik-year-select"></select>
+            </div>
+
+            <div class="table-wrap" style="max-height: 280px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>M-c</th>
+                    <th class="num">Przychód</th>
+                    <th class="num">Koszt</th>
+                    <th class="num">Zysk</th>
+                  </tr>
+                </thead>
+                <tbody id="yearly-summary-body"></tbody>
+              </table>
+            </div>
+
+            <div class="yearly-total-banner" id="yearly-total-label">
+              Suma roczna: 0.00 zł
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="row-gap" style="justify-content: space-between;">
+              <h2 id="selected-date-title" style="font-size: 18px;">Wpisy z dnia: 2026-12-10</h2>
+              <div class="row-gap">
+                <input type="text" id="dziennik-search" placeholder="🔍 Szukaj po adresie / opisie..." style="min-width: 220px;" />
+                <button class="btn btn-neutral btn-sm" id="btn-clear-search">Wyczyść</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width: 95px;">Data</th>
+                    <th style="width: 190px;">Adres</th>
+                    <th class="num" style="width: 95px;">Przychód</th>
+                    <th class="num" style="width: 95px;">Koszt</th>
+                    <th>Opis</th>
+                    <th style="width: 90px;">Akcje</th>
+                  </tr>
+                </thead>
+                <tbody id="entries-table-body"></tbody>
+              </table>
+            </div>
+
+            <div class="summary-cards">
+              <div class="row-gap">
+                <button class="btn btn-success" id="btn-add-entry">➕ Dodaj wpis</button>
+              </div>
+              <div class="summary-box">
+                <div>
+                  <div style="font-size: 12px; color: #7f8c8d; font-weight: 700;">Suma dnia:</div>
+                  <div id="day-total-label" style="font-size: 18px; font-weight: 700; color: #2980b9;">0.00 zł</div>
+                </div>
+                <div>
+                  <div style="font-size: 12px; color: #7f8c8d; font-weight: 700;">Suma miesiąca:</div>
+                  <div id="month-total-label" style="font-size: 20px; font-weight: 700; color: #27ae60;">0.00 zł</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 2. KALENDARZ / WIZYTY ==================== -->
+      <section id="view-wizyty" class="view-section">
+        <div class="visits-layout">
+          <div class="panel-card">
+            <div class="cal-header">
+              <button class="btn btn-neutral btn-sm" id="vcal-prev">◀</button>
+              <span id="vcal-month-label">Grudzień 2026</span>
+              <button class="btn btn-neutral btn-sm" id="vcal-next">▶</button>
+            </div>
+            <div class="cal-grid" id="vcal-grid"></div>
+            <button class="btn btn-neutral btn-sm" id="btn-toggle-vcal">▼ Rozwiń pełny miesiąc</button>
+
+            <div class="legend-row">
+              <span class="legend-item"><span class="vdot"></span> Służbowy</span>
+              <span class="legend-item"><span class="vdot private"></span> Prywatny</span>
+            </div>
+
+            <div class="row-gap">
+              <button class="btn btn-orange btn-sm" id="btn-import-ics">📥 Importuj .ics</button>
+              <input type="file" id="ics-file-input" accept=".ics,text/calendar" style="display:none;" />
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="row-gap" style="justify-content: space-between;">
+              <h2 id="visit-selected-day-title" style="font-size: 18px; color: #e67e22;">2026-12-10</h2>
+              <div class="row-gap">
+                <button class="btn btn-neutral btn-sm" id="btn-visit-today">📅 Dziś</button>
+                <input type="search" id="visit-global-search" placeholder="🔍 Szukaj wizyt i notatek..." style="min-width: 210px;" />
+                <button class="btn btn-orange btn-sm" id="btn-add-visit">＋ Dodaj wizytę</button>
+              </div>
+            </div>
+
+            <div id="visit-search-results" class="panel-card" style="display:none; background:#f8f9fa; padding:10px; max-height:190px; overflow-y:auto;"></div>
+
+            <div id="visit-allday-zone" class="allday-zone"></div>
+
+            <div id="visit-timeline" class="timeline-scroll"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 3. REMANENT ==================== -->
+      <section id="view-remanent" class="view-section">
+        <div class="panel-card" style="height: 100%;">
+          <div class="row-gap" style="justify-content: space-between;">
+            <div class="row-gap">
+              <strong>Rok:</strong>
+              <select id="remanent-year-select"></select>
+              <input type="text" id="remanent-search" placeholder="🔍 Szukaj towaru..." style="min-width: 240px;" />
+            </div>
+            <div class="row-gap">
+              <button class="btn btn-neutral btn-sm" id="btn-inv-up" title="Przesuń zaznaczony wiersz w górę">▲ Góra</button>
+              <button class="btn btn-neutral btn-sm" id="btn-inv-down" title="Przesuń zaznaczony wiersz w dół">▼ Dół</button>
+              <button class="btn btn-primary" id="btn-add-inv">➕ Dodaj towar</button>
+              <button class="btn btn-orange" id="btn-print-inv">🖨️ Drukuj / PDF</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 45px;">Lp</th>
+                  <th>Nazwa towaru</th>
+                  <th class="center" style="width: 65px;">J.m.</th>
+                  <th class="num" style="width: 95px;">Cena</th>
+                  <th class="num" style="width: 95px;">Ilość</th>
+                  <th class="num" style="width: 105px;">Wartość</th>
+                  <th class="num" style="width: 105px;">Stan fakt.</th>
+                  <th class="num" style="width: 105px;">Nadw./Brak</th>
+                  <th style="width: 90px;">Akcje</th>
+                </tr>
+              </thead>
+              <tbody id="remanent-table-body"></tbody>
+            </table>
+          </div>
+
+          <div class="yearly-total-banner" id="remanent-total-label" style="text-align: right;">
+            ŁĄCZNA WARTOŚĆ SPISU: 0.00 zł
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 4. WYCENY ==================== -->
+      <section id="view-wyceny" class="view-section">
+        <div class="panel-card" style="height: 100%;">
+          <div class="tabs-bar">
+            <button type="button" class="btn btn-neutral btn-sm subtab-btn active" id="subtab-wycena-creator">Kreator Wycen</button>
+            <button type="button" class="btn btn-neutral btn-sm subtab-btn" id="subtab-wycena-archive">Archiwum Wycen</button>
+          </div>
+
+          <div id="wycena-creator-panel" style="display:flex; flex-direction:column; gap:12px; flex:1; overflow:auto;">
+            <div style="display:grid; grid-template-columns: 1fr auto; gap:12px; align-items:start;">
+              <div class="panel-card" style="padding:10px;">
+                <strong style="font-size:13px;">Dane Odbiorcy (Klient)</strong>
+                <textarea id="wycena-client" rows="3" placeholder="Nazwa, Adres, NIP..."></textarea>
+              </div>
+              <div class="panel-card" style="padding:10px;">
+                <strong style="font-size:13px;">Generowanie</strong>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-wycena-pdf">🖨️ Drukuj / PDF</button>
+                <button type="button" class="btn btn-purple btn-sm" id="btn-wycena-archive">💾 Zapisz do Archiwum</button>
+              </div>
+            </div>
+
+            <div class="row-gap" style="justify-content: space-between;">
+              <button type="button" class="btn btn-success btn-sm" id="btn-add-wycena-item">➕ Dodaj nową pozycję</button>
+              <div class="row-gap">
+                <button type="button" class="btn btn-neutral btn-sm" id="btn-wycena-up">🔼 W górę</button>
+                <button type="button" class="btn btn-neutral btn-sm" id="btn-wycena-down">🔽 W dół</button>
+                <button type="button" class="btn btn-danger btn-sm" id="btn-wycena-clear">🗑️ Wyczyść</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Nazwa / Opis</th>
+                    <th class="num">Cena Zakupu</th>
+                    <th class="num">Cena Jedn.</th>
+                    <th class="num">Ilość</th>
+                    <th class="num">Wartość</th>
+                    <th>Uwagi</th>
+                    <th class="center" style="width: 90px;">Akcje</th>
+                  </tr>
+                </thead>
+                <tbody id="wycena-table-body"></tbody>
+              </table>
+            </div>
+
+            <div class="summary-box" style="justify-content:flex-end; flex-wrap:wrap;">
+              <div id="wycena-sum-brutto" style="font-weight:700; color:#34495e;">WARTOŚĆ OFERTY (BRUTTO): 0.00 zł</div>
+              <div id="wycena-sum-tax" style="font-weight:700; color:#e74c3c;">PODATEK od marży: 0.00 zł</div>
+              <div id="wycena-sum-net" style="font-weight:700; color:#27ae60; font-size:16px;">ZYSK NETTO: 0.00 zł</div>
+            </div>
+          </div>
+
+          <div id="wycena-archive-panel" style="display:none; flex-direction:column; gap:12px; flex:1; overflow:auto;">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:120px;">Data</th>
+                    <th>Dane Klienta</th>
+                    <th class="num" style="width:130px;">Wartość</th>
+                    <th class="center" style="width:170px;">Opcje</th>
+                  </tr>
+                </thead>
+                <tbody id="wycena-archive-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 5. NOTATKI ==================== -->
+      <section id="view-notatki" class="view-section">
+        <div class="panel-card" style="height: 100%;">
+          <div class="row-gap" style="justify-content: space-between;">
+            <button type="button" class="btn btn-success" id="btn-add-note">➕ Nowa Notatka</button>
+            <input type="search" id="note-search" placeholder="🔍 Szukaj w notatkach..." style="min-width: 240px;" />
+          </div>
+          <div id="notes-list" style="display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1;"></div>
+        </div>
+      </section>
+
+      <!-- ==================== 6. KOPIA ZAPASOWA I USTAWIENIA ==================== -->
+      <section id="view-backup" class="view-section">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px;">
+          <div class="panel-card">
+            <h3>🔐 Zaszyfrowana kopia zapasowa &amp; Syncthing</h3>
+            <p style="font-size: 13px; color: #555; line-height: 1.5;">
+              Cała baza danych (Dziennik, Wizyty, Remanent, Wyceny, Notatki, Ustawienia) jest szyfrowana lokalnie w przeglądarce
+              (<strong>AES-256-GCM + PBKDF2-SHA256</strong>). Możesz też podłączyć folder lokalny (np. Syncthing).
+            </p>
+            <label style="font-size: 13px; font-weight: 700;">Hasło szyfrowania kopii:</label>
+            <input type="password" id="backup-password" placeholder="Wpisz hasło do szyfrowania..." />
+            <div class="row-gap">
+              <button class="btn btn-success" id="btn-export-encrypted">⬇️ Eksportuj zaszyfrowaną kopię</button>
+              <button class="btn btn-neutral" id="btn-connect-syncthing">🔗 Folder Syncthing</button>
+            </div>
+
+            <hr style="border: none; border-top: 1px solid #e5e8e8; margin: 6px 0;" />
+
+            <h4 style="font-size: 14px;">Odtworzenie bazy z pliku kopii</h4>
+            <p style="font-size: 12px; color: #c0392b;">
+              Uwaga: wczytanie pliku kopii zastąpi obecne dane w przeglądarce!
+            </p>
+            <input type="file" id="restore-file-input" accept=".json,.enc" />
+            <input type="password" id="restore-password" placeholder="Hasło do odszyfrowania pliku..." />
+            <button class="btn btn-primary" id="btn-import-encrypted">⬆️ Odszyfruj i przywróć dane</button>
+          </div>
+
+          <div class="panel-card">
+            <h3>⚙️ Ustawienia obliczeń i raportów</h3>
+            <div class="form-grid">
+              <label for="set-tax">Podatek (%):</label>
+              <input type="number" id="set-tax" step="1" min="0" max="100" value="12" />
+
+              <label for="set-margin">Prowizja sklep (zł):</label>
+              <input type="number" id="set-margin" step="0.01" min="0" value="20" />
+
+              <label for="set-low-stock">Próg niskiego stanu:</label>
+              <input type="number" id="set-low-stock" step="1" min="0" value="3" />
+            </div>
+            <button class="btn btn-primary" id="btn-save-settings">💾 Zapisz ustawienia</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: DODAJ / EDYTUJ WPIS DZIENNIKA -->
+  <div class="modal-backdrop" id="entry-modal">
+    <div class="modal-card">
+      <h3 id="entry-modal-title">Szczegóły wpisu</h3>
+      <input type="hidden" id="entry-id" />
+
+      <div class="form-grid">
+        <label>Data wpisu:</label>
+        <input type="date" id="entry-date" />
+
+        <label>Adres / Nazwa:</label>
+        <input type="text" id="entry-address" placeholder="Adres klienta lub tytuł wpisu..." />
+
+        <label>Przychód (zł):</label>
+        <input type="number" id="entry-revenue" step="0.01" min="0" value="0" />
+
+        <label>Koszt (zł):</label>
+        <input type="number" id="entry-cost" step="0.01" min="0" value="0" />
+      </div>
+
+      <div>
+        <div style="font-size: 13px; font-weight: 700; margin-bottom: 4px;">
+          Opis (zaznacz kwotę lub nazwę sklepu i kliknij przycisk koloru do raportu):
+        </div>
+        <div class="editor-toolbar">
+          <button type="button" class="btn btn-neutral btn-sm" data-cmd="bold"><b>B</b></button>
+          <button type="button" class="btn btn-neutral btn-sm" data-cmd="italic"><i>I</i></button>
+          <button type="button" class="btn btn-neutral btn-sm" data-cmd="underline"><u>U</u></button>
+          <button type="button" class="btn btn-neutral btn-sm" data-cmd="removeFormat">Wyczyść styl</button>
+          <span style="width: 1px; background: #ccc; margin: 0 3px;"></span>
+          <button type="button" class="preset-btn" style="background:#e74c3c; color:#fff;" data-fg="#ffffff" data-bg="#e74c3c">Karta / Blik</button>
+          <button type="button" class="preset-btn" style="background:#ffaa00; color:#000;" data-fg="#000000" data-bg="#ffaa00">koszt</button>
+          <button type="button" class="preset-btn" style="background:#ffff00; color:#000;" data-fg="#000000" data-bg="#ffff00">przychód</button>
+          <button type="button" class="preset-btn" style="background:#55ffff; color:#000;" data-fg="#000000" data-bg="#55ffff">Sklep</button>
+          <button type="button" class="preset-btn" style="background:#dddcd8; color:#000;" data-fg="#000000" data-bg="#dddcd8">Opis</button>
+          <button type="button" class="preset-btn" style="background:#ffaaff; color:#fff;" data-fg="#ffffff" data-bg="#ffaaff">ZUS - zdrow.</button>
+        </div>
+        <div id="entry-editor" class="rich-editor" contenteditable="true"></div>
+      </div>
+
+      <div class="row-gap" style="justify-content: flex-end;">
+        <button type="button" class="btn btn-danger" id="btn-cancel-entry">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-save-entry">💾 Zapisz wpis</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: DODAJ / EDYTUJ WIZYTĘ -->
+  <div class="modal-backdrop" id="visit-modal">
+    <div class="modal-card" style="max-width: 540px;">
+      <h3 id="visit-modal-title">Nowa wizyta</h3>
+      <input type="hidden" id="visit-id" />
+      <div class="form-grid">
+        <label>Typ:</label>
+        <select id="visit-type">
+          <option value="sluzbowy">Służbowy</option>
+          <option value="prywatny">Prywatny</option>
+        </select>
+
+        <label>Data:</label>
+        <input type="date" id="visit-date" />
+
+        <label>Cały dzień:</label>
+        <input type="checkbox" id="visit-all-day" style="width:18px; height:18px;" />
+
+        <label>Godzina:</label>
+        <input type="time" id="visit-time" value="10:00" />
+
+        <label>Telefon / Klient:</label>
+        <input type="text" id="visit-client" placeholder="Brak numeru" />
+
+        <label>Adres:</label>
+        <input type="text" id="visit-address" placeholder="Adres spotkania..." />
+
+        <label>Opis:</label>
+        <textarea id="visit-desc" rows="3" placeholder="Zakres prac..."></textarea>
+      </div>
+      <div class="row-gap" style="justify-content: flex-end;">
+        <button type="button" class="btn btn-danger" id="btn-cancel-visit">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-save-visit">💾 Zapisz wizytę</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: DODAJ / EDYTUJ TOWAR W REMANENCIE -->
+  <div class="modal-backdrop" id="inv-modal">
+    <div class="modal-card" style="max-width: 540px;">
+      <h3 id="inv-modal-title">Szczegóły towaru</h3>
+      <input type="hidden" id="inv-id" />
+
+      <div class="form-grid">
+        <label>Zdjęcie:</label>
+        <div class="row-gap">
+          <input type="file" id="inv-image-file" accept="image/*" />
+          <button type="button" class="btn btn-neutral btn-sm" id="btn-clear-inv-img">Usuń</button>
+          <img id="inv-image-preview" class="thumb-img" style="display:none;" alt="podgląd" />
+        </div>
+
+        <label>Nazwa:</label>
+        <input type="text" id="inv-name" />
+
+        <label>J.m.:</label>
+        <input type="text" id="inv-unit" list="unit-options" value="szt." />
+        <datalist id="unit-options">
+          <option value="szt."></option>
+          <option value="kg"></option>
+          <option value="mb"></option>
+          <option value="m2"></option>
+          <option value="opk."></option>
+          <option value="litr"></option>
+        </datalist>
+
+        <label>Cena brutto (zł):</label>
+        <input type="number" id="inv-price" step="0.01" min="0" value="0" />
+
+        <label>Ilość:</label>
+        <input type="number" id="inv-qty" step="0.001" min="0" value="0" />
+
+        <label>Wartość razem:</label>
+        <strong id="inv-calc-value">0.00 zł</strong>
+
+        <label>Stan rzeczywisty:</label>
+        <input type="number" id="inv-actual" step="0.001" min="0" value="0" />
+
+        <label>Nadwyżka/Brak:</label>
+        <strong id="inv-calc-diff">0.000</strong>
+      </div>
+
+      <div class="row-gap" style="justify-content: flex-end;">
+        <button type="button" class="btn btn-danger" id="btn-cancel-inv">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-save-inv">💾 Zapisz</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: POZYCJA WYCENY -->
+  <div class="modal-backdrop" id="wycena-item-modal">
+    <div class="modal-card" style="max-width: 540px;">
+      <h3 id="wycena-item-modal-title">Szczegóły pozycji</h3>
+      <input type="hidden" id="wycena-item-id" />
+      <div class="form-grid">
+        <label>Z remanentu:</label>
+        <select id="wycena-from-inv">
+          <option value="">-- Wybierz towar z remanentu (opcjonalnie) --</option>
+        </select>
+
+        <label>Nazwa:</label>
+        <input type="text" id="wycena-item-name" placeholder="Nazwa towaru / usługi..." />
+
+        <label>Uwagi:</label>
+        <input type="text" id="wycena-item-notes" placeholder="Dodatkowe informacje..." />
+
+        <label>Cena zakupu (zł):</label>
+        <input type="number" id="wycena-item-purchase" step="0.01" min="0" value="0" />
+
+        <label>Narzut / Marża (%):</label>
+        <input type="number" id="wycena-item-margin" step="0.1" min="-99" value="0" />
+
+        <label>Cena jedn. (zł):</label>
+        <input type="number" id="wycena-item-sale" step="0.01" min="0" value="0" />
+
+        <label>Ilość:</label>
+        <input type="number" id="wycena-item-qty" step="0.01" min="0" value="1" />
+
+        <label>Wartość całkowita:</label>
+        <strong id="wycena-item-total">0.00 zł</strong>
+      </div>
+      <div class="row-gap" style="justify-content: flex-end;">
+        <button type="button" class="btn btn-danger" id="btn-cancel-wycena-item">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-save-wycena-item">Zatwierdź pozycję</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: NOTATKA -->
+  <div class="modal-backdrop" id="note-modal">
+    <div class="modal-card" style="max-width: 540px;">
+      <h3 id="note-modal-title">Nowa notatka</h3>
+      <input type="hidden" id="note-id" />
+      <div class="form-grid">
+        <label>Tytuł:</label>
+        <input type="text" id="note-title" placeholder="Tytuł notatki..." />
+
+        <label>Pilne:</label>
+        <input type="checkbox" id="note-urgent" style="width:18px; height:18px;" />
+
+        <label>Treść:</label>
+        <textarea id="note-content" rows="6" placeholder="Wpisz treść notatki..."></textarea>
+      </div>
+      <div class="row-gap" style="justify-content: flex-end;">
+        <button type="button" class="btn btn-danger" id="btn-cancel-note">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-save-note">💾 Zapisz notatkę</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- OBSZAR DRUKU -->
+  <div id="print-area" style="display:none;"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

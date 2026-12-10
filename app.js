@@ -1,0 +1,1768 @@
+import { DB } from './db.js';
+import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(console.error);
+  });
+}
+
+function todayISO() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// =======================================================
+// STAN APLIKACJI
+// =======================================================
+let selectedDate = todayISO();
+let viewYear = new Date().getFullYear();
+let viewMonth = new Date().getMonth();
+
+let visitSelectedDate = todayISO();
+let visitYear = new Date().getFullYear();
+let visitMonth = new Date().getMonth();
+let visitFullMonth = false;
+let expandedVisitId = null;
+let highlightedVisitId = null;
+
+let selectedInvRowId = null;
+let currentInvImageData = '';
+
+let selectedWycenaRowId = null;
+let activeWycenaArchiveId = null;
+let syncthingDirHandle = null;
+
+// =======================================================
+// NAWIGACJA MENU BOCZNEGO
+// =======================================================
+function switchView(target) {
+  document.querySelectorAll('.menu-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === target);
+  });
+  document.querySelectorAll('.view-section').forEach((sec) => {
+    sec.classList.toggle('active', sec.id === `view-${target}`);
+  });
+  if (target === 'dziennik') refreshDziennik();
+  if (target === 'wizyty') refreshWizyty();
+  if (target === 'remanent') loadRemanent();
+  if (target === 'wyceny') loadWyceny();
+  if (target === 'notatki') loadNotes();
+}
+
+document.querySelectorAll('.menu-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+// =======================================================
+// 1. DZIENNIK PRAC
+// =======================================================
+const WEEKDAYS = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'Sb', 'Nd'];
+const MONTH_NAMES = [
+  'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
+  'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
+];
+
+
+async function renderCalendar() {
+  const grid = document.getElementById('cal-grid');
+  const label = document.getElementById('cal-month-label');
+  const ymStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
+  label.textContent = ymStr;
+
+  // Pobieramy kropki tylko dla bieżącego roku lub miesiąca, aby nie skanować całej historii
+  const eventsByDate = await DB.getEventTypesByDate(String(viewYear));
+  grid.innerHTML = '';;
+
+  for (const wd of WEEKDAYS) {
+    const el = document.createElement('div');
+    el.className = 'cal-weekday';
+    el.textContent = wd;
+    grid.appendChild(el);
+  }
+
+  const firstDay = new Date(viewYear, viewMonth, 1);
+  const startOffset = (firstDay.getDay() + 6) % 7;
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+  const todayStr = todayISO();
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+  for (let cell = 0; cell < totalCells; cell++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cal-day';
+
+    let cellDateStr = '';
+    let dayNum = 0;
+
+    if (cell < startOffset) {
+      dayNum = prevMonthDays - startOffset + cell + 1;
+      btn.classList.add('other-month');
+      const prevM = viewMonth === 0 ? 12 : viewMonth;
+      const prevY = viewMonth === 0 ? viewYear - 1 : viewYear;
+      cellDateStr = `${prevY}-${String(prevM).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    } else if (cell >= startOffset + daysInMonth) {
+      dayNum = cell - (startOffset + daysInMonth) + 1;
+      btn.classList.add('other-month');
+      const nextM = viewMonth === 11 ? 1 : viewMonth + 1;
+      const nextY = viewMonth === 11 ? viewYear + 1 : viewYear;
+      cellDateStr = `${nextY}-${String(nextM).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    } else {
+      dayNum = cell - startOffset + 1;
+      cellDateStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    }
+
+    if (cellDateStr === todayStr) btn.classList.add('today');
+    if (cellDateStr === selectedDate) btn.classList.add('selected');
+
+    const numSpan = document.createElement('span');
+    numSpan.textContent = dayNum;
+    btn.appendChild(numSpan);
+
+    const dotsDiv = document.createElement('div');
+    dotsDiv.className = 'cal-dots';
+    const types = eventsByDate[cellDateStr];
+    if (types) {
+      for (const t of ['przychod', 'koszt', 'zus', 'inne']) {
+        if (types.has(t)) {
+          const d = document.createElement('span');
+          d.className = `dot dot-${t}`;
+          dotsDiv.appendChild(d);
+        }
+      }
+    }
+    btn.appendChild(dotsDiv);
+
+    btn.addEventListener('click', () => {
+      selectedDate = cellDateStr;
+      const [y, m] = cellDateStr.split('-').map(Number);
+      viewYear = y;
+      viewMonth = m - 1;
+      document.getElementById('dziennik-search').value = '';
+      refreshDziennik();
+    });
+
+    grid.appendChild(btn);
+  }
+}
+
+async function refreshYearlyReport() {
+  const year = document.getElementById('dziennik-year-select').value;
+  const rows = await DB.getYearlyReport(year);
+  const tbody = document.getElementById('yearly-summary-body');
+  tbody.innerHTML = '';
+  let totalProfit = 0;
+
+  for (const r of rows) {
+    totalProfit += r.profit;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${r.month}</td>
+      <td class="num">${r.revenue.toFixed(2)}</td>
+      <td class="num">${r.cost.toFixed(2)}</td>
+      <td class="num" style="color:${r.profit < 0 ? '#e74c3c' : '#2c3e50'}; font-weight:600;">${r.profit.toFixed(2)} zł</td>
+    `;
+    tbody.appendChild(tr);
+  }
+
+  document.getElementById('yearly-total-label').textContent = `Suma roczna (${year}): ${totalProfit.toFixed(2)} zł`;
+}
+
+async function loadEntriesTable() {
+  const searchQ = document.getElementById('dziennik-search').value.trim();
+  const tbody = document.getElementById('entries-table-body');
+  tbody.innerHTML = '';
+
+  let rows = [];
+  if (searchQ) {
+    rows = await DB.searchByAddress(searchQ);
+    document.getElementById('selected-date-title').textContent = `Wyniki wyszukiwania: "${searchQ}" (${rows.length})`;
+  } else {
+    rows = await DB.getEntriesForDate(selectedDate);
+    document.getElementById('selected-date-title').textContent = `Wpisy z dnia: ${selectedDate}`;
+  }
+
+  let dayNet = 0;
+  for (const row of rows) {
+    const rev = Number(row.revenue) || 0;
+    const cost = Number(row.cost) || 0;
+    dayNet += rev - cost;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${row.date}</td>
+      <td><strong>${escapeHtml(row.address)}</strong></td>
+      <td class="num" style="color:#27ae60;">${rev.toFixed(2)} zł</td>
+      <td class="num" style="color:#c0392b;">${cost.toFixed(2)} zł</td>
+      <td>${row.description_html || ''}</td>
+      <td class="center">
+        <button class="btn btn-neutral btn-sm btn-edit-entry" title="Edytuj">✏️</button>
+        <button class="btn btn-danger btn-sm btn-del-entry" title="Usuń">🗑</button>
+      </td>
+    `;
+
+    tr.querySelector('.btn-edit-entry').addEventListener('click', () => openEntryModal(row));
+    tr.querySelector('.btn-del-entry').addEventListener('click', async () => {
+      if (confirm('Na pewno usunąć ten wpis?')) {
+        await DB.deleteEntry(row.id);
+        refreshDziennik();
+      }
+    });
+
+    tbody.appendChild(tr);
+  }
+
+  document.getElementById('day-total-label').textContent = `${dayNet.toFixed(2)} zł`;
+  const monthTotals = await DB.getMonthlyTotals(selectedDate.slice(0, 7));
+  const monthNet = monthTotals.revenue - monthTotals.cost;
+  document.getElementById('month-total-label').textContent = `${monthNet.toFixed(2)} zł`;
+}
+
+async function refreshDziennik() {
+  await renderCalendar();
+  await loadEntriesTable();
+  await refreshYearlyReport();
+}
+
+function normalizeHexColor(cssColor) {
+  if (!cssColor) return '';
+  const c = cssColor.trim().toLowerCase();
+  if (c.startsWith('#')) {
+    if (c.length === 4) return '#' + c[1] + c[1] + c[2] + c[2] + c[3] + c[3];
+    return c;
+  }
+  const rgbMatch = c.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (rgbMatch) {
+    const r = Number(rgbMatch[1]).toString(16).padStart(2, '0');
+    const g = Number(rgbMatch[2]).toString(16).padStart(2, '0');
+    const b = Number(rgbMatch[3]).toString(16).padStart(2, '0');
+    return `#${r}${g}${b}`;
+  }
+  return c;
+}
+
+function extractColoredNumbersAndShops(htmlList) {
+  let totalYellow = 0;
+  let totalOrange = 0;
+  let totalRed = 0;
+  const shopStats = {};
+  const container = document.createElement('div');
+
+  for (const html of htmlList) {
+    if (!html) continue;
+    container.innerHTML = html;
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const bg = normalizeHexColor(node.style && node.style.backgroundColor);
+      if (!bg) continue;
+      const text = (node.textContent || '').trim();
+      if (!text) continue;
+
+      if (bg === '#ffff00') {
+        const nums = text.match(/\d+[.,]\d+|\d+/g) || [];
+        for (const n of nums) {
+          const val = parseFloat(n.replace(',', '.'));
+          if (!isNaN(val)) totalYellow += val;
+        }
+      } else if (bg === '#ffaa00') {
+        const nums = text.match(/\d+[.,]\d+|\d+/g) || [];
+        for (const n of nums) {
+          const val = parseFloat(n.replace(',', '.'));
+          if (!isNaN(val)) totalOrange += val;
+        }
+      } else if (bg === '#e74c3c') {
+        const nums = text.match(/\d+[.,]\d+|\d+/g) || [];
+        for (const n of nums) {
+          const val = parseFloat(n.replace(',', '.'));
+          if (!isNaN(val)) totalRed += val;
+        }
+      } else if (bg === '#55ffff') {
+        const cleanPhrase = text.replace(/\s+/g, ' ').toUpperCase();
+        if (cleanPhrase) shopStats[cleanPhrase] = (shopStats[cleanPhrase] || 0) + 1;
+      }
+    }
+  }
+
+  return { totalYellow, totalOrange, totalRed, shopStats };
+}
+
+function debounce(fn, delay = 250) {
+  let timerId = null;
+  return (...args) => {
+    clearTimeout(timerId);
+    timerId = setTimeout(() => fn(...args), delay);
+  };
+}
+
+async function generateReport(isYearly = false) {
+  const year = Number(document.getElementById('dziennik-year-select').value);
+  const monthStr = selectedDate.slice(0, 7);
+  const periodLabel = isYearly ? String(year) : monthStr;
+
+  let descriptions = [];
+    if (isYearly) {
+      descriptions = await DB.getDescriptionsForYear(year);
+    } else {
+      descriptions = await DB.getAllDescriptionsForMonth(monthStr);
+    }
+
+  const { totalYellow, totalOrange, totalRed, shopStats } = extractColoredNumbersAndShops(descriptions);
+  const taxRate = (parseFloat(await DB.getSetting('tax_level', '12')) || 12) / 100;
+  const storeMargin = parseFloat(await DB.getSetting('store_margin', '20')) || 20;
+
+  const diff = totalYellow - totalOrange;
+  const tax = diff > 0 ? diff * taxRate : 0;
+
+  let shopsHtml = isYearly ? 'Brak poleceń ze sklepów w tym roku.' : 'Brak poleceń ze sklepów.';
+  const entries = Object.entries(shopStats).sort((a, b) => b[1] - a[1]);
+  if (entries.length > 0) {
+    const lines = [isYearly ? 'Podsumowanie prowizji sklepów (roczne):' : 'Podsumowanie prowizji sklepów:'];
+    let totalBlue = 0;
+    for (const [phrase, count] of entries) {
+      totalBlue += count;
+      lines.push(`<span style="background-color:#55fffe; color:#000;">${escapeHtml(phrase)}: ${count} szt.</span>`);
+    }
+    const totalMarginVal = totalBlue * storeMargin;
+    lines.push('----------------------------------------');
+    lines.push(
+      `ŁĄCZNIE: <span style="background-color:#55fffe; color:#000;">${totalBlue} szt.</span> | ` +
+      `KWOTA: <span style="background-color:#55fffe; color:#000;">${totalMarginVal.toFixed(2)} zł</span>`
+    );
+    shopsHtml = lines.join('\n');
+  }
+
+  const titlePrefix = isYearly ? 'RAPORT ROCZNY' : 'RAPORT MIESIĘCZNY';
+  const summaryHtml = `<pre style="font-family:'Courier New', monospace; font-size:13px;">
+<span style="background-color:#E5E5E5; color:#000;">////////////////////////////////////////</span>
+<b>${isYearly ? 'Raport roczny' : 'Raport miesięczny'}:    ${periodLabel}</b>
+========================================
+Przychody:            <span style="background-color:#ffff01; color:#000;">${totalYellow.toFixed(2).padStart(10)} zł</span>
+W tym bezgotówkowo:   <span style="background-color:#e74c3c; color:#fff;">${totalRed.toFixed(2).padStart(10)} zł</span>
+
+Koszty:               <span style="background-color:#ffaa01; color:#000;">${totalOrange.toFixed(2).padStart(10)} zł</span>
+----------------------------------------
+ZYSK:                 <span style="background-color:#008000; color:#fff;">${diff.toFixed(2).padStart(10)} zł</span>
+PODATEK (${Math.round(taxRate * 100)}%):        <span style="background-color:#FF0000; color:#fff;">${tax.toFixed(2).padStart(10)} zł</span>
+
+========================================
+${shopsHtml}
+</pre>`;
+
+  let targetDate = selectedDate;
+  if (isYearly) {
+    targetDate = `${year}-12-31`;
+  } else {
+    const [y, m] = monthStr.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    targetDate = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+  }
+
+  openEntryModal({
+    id: '',
+    date: targetDate,
+    address: `${titlePrefix}: ${periodLabel}`,
+    revenue: 0,
+    cost: Number(tax.toFixed(2)),
+    description_html: summaryHtml
+  });
+}
+
+// Modal wpisu dziennika
+const entryModal = document.getElementById('entry-modal');
+const entryEditor = document.getElementById('entry-editor');
+
+function openEntryModal(row = null) {
+  document.getElementById('entry-modal-title').textContent = row && row.id ? 'Edytuj wpis' : 'Nowy wpis';
+  document.getElementById('entry-id').value = row && row.id ? row.id : '';
+  document.getElementById('entry-date').value = row ? row.date : selectedDate;
+  document.getElementById('entry-address').value = row ? row.address : '';
+  document.getElementById('entry-revenue').value = row ? row.revenue : 0;
+  document.getElementById('entry-cost').value = row ? row.cost : 0;
+  entryEditor.innerHTML = row ? (row.description_html || '') : '';
+  entryModal.classList.add('open');
+  document.getElementById('entry-address').focus();
+}
+
+document.querySelectorAll('.editor-toolbar [data-cmd]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    entryEditor.focus();
+    document.execCommand(btn.dataset.cmd, false, null);
+  });
+});
+
+document.querySelectorAll('.preset-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const fg = btn.dataset.fg;
+    const bg = btn.dataset.bg;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (!entryEditor.contains(range.commonAncestorContainer)) return;
+
+    const span = document.createElement('span');
+    span.style.color = fg;
+    span.style.backgroundColor = bg;
+
+    if (!range.collapsed) {
+      const frag = range.extractContents();
+      span.appendChild(frag);
+      range.insertNode(span);
+      sel.removeAllRanges();
+    } else {
+      span.innerHTML = '&nbsp;';
+      range.insertNode(span);
+    }
+    entryEditor.focus();
+  });
+});
+
+document.getElementById('btn-add-entry').addEventListener('click', () => openEntryModal(null));
+document.getElementById('btn-cancel-entry').addEventListener('click', () => entryModal.classList.remove('open'));
+
+document.getElementById('btn-save-entry').addEventListener('click', async () => {
+  const id = document.getElementById('entry-id').value;
+  const payload = {
+    date: document.getElementById('entry-date').value || selectedDate,
+    address: document.getElementById('entry-address').value.trim(),
+    revenue: parseFloat(document.getElementById('entry-revenue').value) || 0,
+    cost: parseFloat(document.getElementById('entry-cost').value) || 0,
+    description_html: entryEditor.innerHTML
+  };
+
+  if (id) {
+    await DB.updateEntry(id, payload);
+  } else {
+    await DB.addEntry(payload);
+  }
+
+  selectedDate = payload.date;
+  const [y, m] = selectedDate.split('-').map(Number);
+  viewYear = y;
+  viewMonth = m - 1;
+
+  entryModal.classList.remove('open');
+  refreshDziennik();
+});
+
+// =======================================================
+// 2. KALENDARZ / WIZYTY + PRZENIEŚ DO DZIENNIKA
+// =======================================================
+function parseTimeToMinutes(tStr) {
+  if (!tStr) return null;
+  const m = tStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+function minutesToSlotKey(mins) {
+  const s = Math.floor(mins / 30) * 30;
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+async function renderVisitCalendar(allVisits) {
+  const grid = document.getElementById('vcal-grid');
+  const label = document.getElementById('vcal-month-label');
+  label.textContent = `${MONTH_NAMES[visitMonth]} ${visitYear}`;
+  grid.innerHTML = '';
+
+  for (const wd of WEEKDAYS) {
+    const el = document.createElement('div');
+    el.className = 'cal-weekday';
+    el.textContent = wd;
+    grid.appendChild(el);
+  }
+
+  const todayStr = todayISO();
+  const cells = [];
+
+  if (!visitFullMonth) {
+    const now = new Date();
+    const startOfWeek = new Date(now);
+    let day = startOfWeek.getDay() - 1;
+    if (day === -1) day = 6;
+    startOfWeek.setDate(startOfWeek.getDate() - day);
+
+    for (let i = 0; i < 14; i++) {
+      const dObj = new Date(startOfWeek);
+      dObj.setDate(dObj.getDate() + i);
+      const y = dObj.getFullYear();
+      const m = String(dObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dObj.getDate()).padStart(2, '0');
+      cells.push({ dateStr: `${y}-${m}-${d}`, dayNum: dObj.getDate(), empty: false });
+    }
+  } else {
+    const first = new Date(visitYear, visitMonth, 1);
+    const last = new Date(visitYear, visitMonth + 1, 0);
+    let offset = first.getDay() - 1;
+    if (offset === -1) offset = 6;
+    for (let i = 0; i < offset; i++) cells.push({ empty: true });
+    for (let d = 1; d <= last.getDate(); d++) {
+      const m = String(visitMonth + 1).padStart(2, '0');
+      const dayStr = String(d).padStart(2, '0');
+      cells.push({ dateStr: `${visitYear}-${m}-${dayStr}`, dayNum: d, empty: false });
+    }
+  }
+
+  for (const c of cells) {
+    const div = document.createElement('div');
+    if (c.empty) {
+      div.className = 'visit-cell empty';
+      grid.appendChild(div);
+      continue;
+    }
+
+    const dayVisits = allVisits.filter((v) => v.date === c.dateStr);
+    div.className = 'visit-cell';
+    if (c.dateStr === visitSelectedDate) div.classList.add('selected');
+    if (c.dateStr === todayStr) div.classList.add('today');
+
+    const hasSluzb = dayVisits.some((v) => v.all_day && v.type !== 'prywatny');
+    const hasPriv = dayVisits.some((v) => v.all_day && v.type === 'prywatny');
+    if (hasSluzb && hasPriv) div.classList.add('allday-both');
+    else if (hasSluzb) div.classList.add('allday-sluzbowy');
+    else if (hasPriv) div.classList.add('allday-prywatny');
+
+    const topSpan = document.createElement('span');
+    topSpan.textContent = c.dayNum;
+    div.appendChild(topSpan);
+
+    const timed = dayVisits.filter((v) => !v.all_day);
+    if (timed.length > 0) {
+      const dots = document.createElement('div');
+      dots.className = 'visit-dots';
+      timed.slice(0, 4).forEach((v) => {
+        const dot = document.createElement('span');
+        dot.className = `vdot ${v.type === 'prywatny' ? 'private' : ''}`;
+        dots.appendChild(dot);
+      });
+      div.appendChild(dots);
+    }
+
+    div.addEventListener('click', () => {
+      visitSelectedDate = c.dateStr;
+      const [y, m] = c.dateStr.split('-').map(Number);
+      visitYear = y;
+      visitMonth = m - 1;
+      expandedVisitId = null;
+      highlightedVisitId = null;
+      refreshWizyty();
+    });
+
+    grid.appendChild(div);
+  }
+}
+
+function buildVisitChip(v) {
+  const isPriv = v.type === 'prywatny';
+  const isHi = highlightedVisitId === v.id;
+  const timeLabel = v.all_day ? 'Cały dzień' : (v.time || '');
+  return `
+    <div class="visit-chip ${isPriv ? 'prywatny' : ''} ${isHi ? 'highlighted' : ''}" data-visit-id="${v.id}">
+      ${timeLabel ? `<strong>🕒 ${escapeHtml(timeLabel)}</strong> ` : ''}
+      <span>${escapeHtml(v.address || 'Brak adresu')}</span>
+      ${v.description ? `<div style="color:#555; font-size:11.5px; margin-top:2px;">${escapeHtml(v.description)}</div>` : ''}
+    </div>
+  `;
+}
+
+function buildVisitPopover(v) {
+  const isPriv = v.type === 'prywatny';
+  return `
+    <div class="visit-popover ${isPriv ? 'prywatny' : ''}" data-popover-id="${v.id}">
+      <div class="row-gap" style="justify-content:space-between; margin-bottom:6px;">
+        <strong style="color:${isPriv ? '#2980b9' : '#d35400'};">
+          ${v.all_day ? '📅 Cały dzień' : `🕒 ${escapeHtml(v.time || '')}`} · ${escapeHtml(v.address || 'Brak adresu')}
+        </strong>
+        <button type="button" class="btn btn-neutral btn-sm btn-close-pop">✕</button>
+      </div>
+      <div style="font-size:13px; margin-bottom:4px;">📞 ${escapeHtml(v.client || 'Brak numeru')}</div>
+      ${v.description ? `<div style="font-size:13px; color:#444; white-space:pre-wrap; margin-bottom:8px;">${escapeHtml(v.description)}</div>` : ''}
+      <div class="row-gap">
+        <button type="button" class="btn btn-warning btn-sm btn-edit-visit" data-id="${v.id}">✏️ Edytuj</button>
+        <button type="button" class="btn btn-teal btn-sm btn-copy-visit" data-id="${v.id}">📋 Kopiuj</button>
+        <button type="button" class="btn btn-purple btn-sm btn-move-to-journal" data-id="${v.id}">📋 Przenieś do Dziennika</button>
+        <button type="button" class="btn btn-danger btn-sm btn-del-visit" data-id="${v.id}">🗑️ Usuń</button>
+      </div>
+    </div>
+  `;
+}
+
+async function moveVisitToJournal(visit) {
+  if (!visit) return;
+  selectedDate = visit.date || todayISO();
+  const [y, m] = selectedDate.split('-').map(Number);
+  viewYear = y;
+  viewMonth = m - 1;
+
+  switchView('dziennik');
+
+  const descParts = [];
+  if (visit.time) descParts.push(`Godz. ${visit.time}`);
+  if (visit.client && visit.client !== 'Brak numeru') descParts.push(`Tel.: ${visit.client}`);
+  if (visit.description) descParts.push(visit.description);
+
+  openEntryModal({
+    id: '',
+    date: selectedDate,
+    address: visit.address || '',
+    revenue: 0,
+    cost: 0,
+    description_html: descParts.length ? escapeHtml(descParts.join(' | ')) : ''
+  });
+}
+
+async function refreshWizyty() {
+  const allVisits = await DB.getAllVisits();
+  await renderVisitCalendar(allVisits);
+
+  document.getElementById('visit-selected-day-title').textContent = visitSelectedDate;
+  const dayVisits = allVisits.filter((v) => v.date === visitSelectedDate);
+
+  const alldayZone = document.getElementById('visit-allday-zone');
+  const allDayList = dayVisits.filter((v) => v.all_day);
+  if (allDayList.length > 0) {
+    alldayZone.innerHTML = `<strong style="font-size:12px; color:#e67e22;">📅 Cały dzień:</strong>` +
+      allDayList.map((v) => buildVisitChip(v) + (expandedVisitId === v.id ? buildVisitPopover(v) : '')).join('');
+  } else {
+    alldayZone.innerHTML = '';
+  }
+
+  const startMin = 7 * 60;
+  const endMin = 19 * 60;
+  const slots = new Map();
+  const slotKeys = [];
+  for (let m = startMin; m <= endMin; m += 30) {
+    const k = minutesToSlotKey(m);
+    slotKeys.push(k);
+    slots.set(k, []);
+  }
+  const early = [];
+  const late = [];
+
+  for (const v of dayVisits.filter((x) => !x.all_day)) {
+    const mins = parseTimeToMinutes(v.time);
+    if (mins === null || mins < startMin) early.push(v);
+    else if (mins > endMin) late.push(v);
+    else slots.get(minutesToSlotKey(mins)).push(v);
+  }
+
+  const now = new Date();
+  const isToday = visitSelectedDate === todayISO();
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  const activeSlot = isToday && nowMins >= startMin && nowMins <= endMin ? minutesToSlotKey(nowMins) : null;
+
+  let html = '';
+  if (early.length > 0) {
+    html += `<div style="padding:6px 8px; background:#f8f9fa; border-bottom:1px solid #dcdde1;">
+      <div style="font-size:11px; font-weight:700; color:#7f8c8d; margin-bottom:4px;">⏫ Przed 07:00</div>
+      <div class="row-gap">${early.map((v) => buildVisitChip(v)).join('')}</div>
+      ${early.map((v) => (expandedVisitId === v.id ? buildVisitPopover(v) : '')).join('')}
+    </div>`;
+  }
+
+  for (const key of slotKeys) {
+    const isHour = key.endsWith(':00');
+    const list = slots.get(key) || [];
+    const slotStart = parseTimeToMinutes(key);
+    let nowLineHtml = '';
+    if (activeSlot === key && slotStart !== null) {
+      const pct = Math.max(0, Math.min(100, ((nowMins - slotStart) / 30) * 100));
+      nowLineHtml = `<div class="now-line" style="top:${pct}%;"></div>`;
+    }
+
+    html += `
+      <div class="slot-row ${isHour ? 'is-hour' : ''}">
+        ${nowLineHtml}
+        <div class="slot-time-col" data-slot-time="${key}">${isHour ? key : ''}</div>
+        <div class="slot-events-col" data-slot-time="${key}">${list.map((v) => buildVisitChip(v)).join('')}</div>
+      </div>
+      ${list.map((v) => (expandedVisitId === v.id ? buildVisitPopover(v) : '')).join('')}
+    `;
+  }
+
+  if (late.length > 0) {
+    html += `<div style="padding:6px 8px; background:#f8f9fa; border-top:1px solid #dcdde1;">
+      <div style="font-size:11px; font-weight:700; color:#7f8c8d; margin-bottom:4px;">⏬ Po 19:00</div>
+      <div class="row-gap">${late.map((v) => buildVisitChip(v)).join('')}</div>
+      ${late.map((v) => (expandedVisitId === v.id ? buildVisitPopover(v) : '')).join('')}
+    </div>`;
+  }
+
+  const timeline = document.getElementById('visit-timeline');
+  timeline.innerHTML = html;
+
+  // Podpinamy zdarzenia
+  document.querySelectorAll('#view-wizyty .visit-chip').forEach((chip) => {
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const vid = Number(chip.dataset.visitId);
+      expandedVisitId = expandedVisitId === vid ? null : vid;
+      refreshWizyty();
+    });
+  });
+
+  document.querySelectorAll('#view-wizyty [data-slot-time]').forEach((col) => {
+    col.addEventListener('click', (e) => {
+      if (e.target.closest('.visit-chip')) return;
+      openVisitModal(null, col.dataset.slotTime);
+    });
+  });
+
+  document.querySelectorAll('#view-wizyty .btn-close-pop').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      expandedVisitId = null;
+      refreshWizyty();
+    });
+  });
+
+  document.querySelectorAll('#view-wizyty .btn-edit-visit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = allVisits.find((x) => x.id === Number(btn.dataset.id));
+      if (v) openVisitModal(v);
+    });
+  });
+
+  document.querySelectorAll('#view-wizyty .btn-copy-visit').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = allVisits.find((x) => x.id === Number(btn.dataset.id));
+      if (v) openVisitModal({ ...v, id: '', date: visitSelectedDate });
+    });
+  });
+
+  document.querySelectorAll('#view-wizyty .btn-move-to-journal').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = allVisits.find((x) => x.id === Number(btn.dataset.id));
+      if (v) moveVisitToJournal(v);
+    });
+  });
+
+  document.querySelectorAll('#view-wizyty .btn-del-visit').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (confirm('Usunąć tę wizytę?')) {
+        await DB.deleteVisit(Number(btn.dataset.id));
+        if (expandedVisitId === Number(btn.dataset.id)) expandedVisitId = null;
+        refreshWizyty();
+      }
+    });
+  });
+}
+
+const visitModal = document.getElementById('visit-modal');
+
+function openVisitModal(v = null, defaultTime = '10:00') {
+  document.getElementById('visit-modal-title').textContent = v && v.id ? 'Edytuj wizytę' : 'Nowa wizyta';
+  document.getElementById('visit-id').value = v && v.id ? v.id : '';
+  document.getElementById('visit-type').value = v ? (v.type || 'sluzbowy') : 'sluzbowy';
+  document.getElementById('visit-date').value = v ? (v.date || visitSelectedDate) : visitSelectedDate;
+  const isAllDay = v ? Boolean(v.all_day) : false;
+  document.getElementById('visit-all-day').checked = isAllDay;
+  document.getElementById('visit-time').disabled = isAllDay;
+  document.getElementById('visit-time').value = v ? (v.time || defaultTime) : defaultTime;
+  document.getElementById('visit-client').value = v ? (v.client || 'Brak numeru') : 'Brak numeru';
+  document.getElementById('visit-address').value = v ? (v.address || '') : '';
+  document.getElementById('visit-desc').value = v ? (v.description || '') : '';
+  visitModal.classList.add('open');
+}
+
+document.getElementById('visit-all-day').addEventListener('change', (e) => {
+  document.getElementById('visit-time').disabled = e.target.checked;
+});
+
+document.getElementById('btn-add-visit').addEventListener('click', () => openVisitModal(null, '10:00'));
+document.getElementById('btn-cancel-visit').addEventListener('click', () => visitModal.classList.remove('open'));
+
+document.getElementById('btn-save-visit').addEventListener('click', async () => {
+  const id = document.getElementById('visit-id').value;
+  const payload = {
+    type: document.getElementById('visit-type').value,
+    date: document.getElementById('visit-date').value || visitSelectedDate,
+    all_day: document.getElementById('visit-all-day').checked,
+    time: document.getElementById('visit-time').value,
+    client: document.getElementById('visit-client').value.trim() || 'Brak numeru',
+    address: document.getElementById('visit-address').value.trim(),
+    description: document.getElementById('visit-desc').value.trim()
+  };
+
+  if (id) await DB.updateVisit(id, payload);
+  else await DB.addVisit(payload);
+
+  visitSelectedDate = payload.date;
+  const [y, m] = visitSelectedDate.split('-').map(Number);
+  visitYear = y;
+  visitMonth = m - 1;
+  visitModal.classList.remove('open');
+  refreshWizyty();
+});
+
+// Wyszukiwarka wizyt i notatek
+document.getElementById('visit-global-search').addEventListener('input', async (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  const panel = document.getElementById('visit-search-results');
+  if (!q) {
+    panel.style.display = 'none';
+    panel.innerHTML = '';
+    return;
+  }
+
+  const [visits, notes] = await Promise.all([DB.getAllVisits(), DB.getAllNotes()]);
+  const vHits = visits.filter((v) =>
+    `${v.date || ''} ${v.time || ''} ${v.client || ''} ${v.address || ''} ${v.description || ''}`.toLowerCase().includes(q)
+  ).slice(0, 6);
+  const nHits = notes.filter((n) =>
+    `${n.title || ''} ${n.content || ''}`.toLowerCase().includes(q)
+  ).slice(0, 6);
+
+  panel.style.display = 'flex';
+  if (!vHits.length && !nHits.length) {
+    panel.innerHTML = '<div style="font-size:12px; color:#7f8c8d;">Brak wyników.</div>';
+    return;
+  }
+
+  let html = '';
+  if (vHits.length) {
+    html += `<div style="font-size:11px; font-weight:700; color:#e67e22;">📅 Wizyty (${vHits.length})</div>`;
+    vHits.forEach((v) => {
+      html += `<button type="button" class="btn btn-neutral btn-sm" style="justify-content:flex-start; text-align:left;" data-jump-visit="${v.id}" data-jump-date="${v.date}">
+        ${escapeHtml(v.date)} ${escapeHtml(v.time || 'Cały dzień')} · ${escapeHtml(v.address || 'Brak adresu')}
+      </button>`;
+    });
+  }
+  if (nHits.length) {
+    html += `<div style="font-size:11px; font-weight:700; color:#2980b9; margin-top:4px;">🗒️ Notatki (${nHits.length})</div>`;
+    nHits.forEach((n) => {
+      html += `<button type="button" class="btn btn-neutral btn-sm" style="justify-content:flex-start; text-align:left;" data-jump-note="${n.id}">
+        ${escapeHtml(n.title)} — ${escapeHtml((n.content || '').slice(0, 45))}
+      </button>`;
+    });
+  }
+  panel.innerHTML = html;
+
+  panel.querySelectorAll('[data-jump-visit]').forEach((b) => {
+    b.addEventListener('click', () => {
+      visitSelectedDate = b.dataset.jumpDate;
+      expandedVisitId = Number(b.dataset.jumpVisit);
+      highlightedVisitId = Number(b.dataset.jumpVisit);
+      panel.style.display = 'none';
+      refreshWizyty();
+    });
+  });
+
+  panel.querySelectorAll('[data-jump-note]').forEach((b) => {
+    b.addEventListener('click', () => {
+      panel.style.display = 'none';
+      switchView('notatki');
+    });
+  });
+});
+
+// Import .ics
+document.getElementById('btn-import-ics').addEventListener('click', () => {
+  document.getElementById('ics-file-input').click();
+});
+
+function parseICS(text) {
+  const unfolded = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n[ \t]/g, '');
+  const lines = unfolded.split('\n');
+  const out = [];
+  let inEvent = false;
+  let cur = null;
+
+  for (const line of lines) {
+    const tr = line.trim();
+    if (/^BEGIN:VEVENT$/i.test(tr)) {
+      inEvent = true;
+      cur = { dt: '', summary: '', location: '', desc: '' };
+      continue;
+    }
+    if (/^END:VEVENT$/i.test(tr)) {
+      if (inEvent && cur && cur.dt) {
+        const m = cur.dt.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/);
+        if (m) {
+          const dateStr = `${m[1]}-${m[2]}-${m[3]}`;
+          const allDay = !m[4];
+          const timeStr = allDay ? '' : `${m[4]}:${m[5]}`;
+          const unesc = (s) => s.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').trim();
+          const summary = unesc(cur.summary);
+          const loc = unesc(cur.location);
+          const desc = unesc(cur.desc);
+          out.push({
+            type: 'sluzbowy',
+            date: dateStr,
+            all_day: allDay,
+            time: timeStr,
+            client: 'Brak numeru',
+            address: loc || summary,
+            description: [summary !== (loc || summary) ? summary : '', desc].filter(Boolean).join('\n')
+          });
+        }
+      }
+      inEvent = false;
+      cur = null;
+      continue;
+    }
+    if (!inEvent || !cur) continue;
+    const idx = line.indexOf(':');
+    if (idx === -1) continue;
+    const prop = line.slice(0, idx).split(';')[0].trim().toUpperCase();
+    const val = line.slice(idx + 1);
+    if (prop === 'DTSTART') cur.dt = val.trim();
+    else if (prop === 'SUMMARY') cur.summary = val;
+    else if (prop === 'LOCATION') cur.location = val;
+    else if (prop === 'DESCRIPTION') cur.desc = val;
+  }
+  return out;
+}
+
+document.getElementById('ics-file-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const items = parseICS(await file.text());
+  for (const item of items) {
+    await DB.addVisit(item);
+  }
+  if (items.length > 0) {
+    visitSelectedDate = items[0].date;
+  }
+  e.target.value = '';
+  alert(`Zaimportowano wizyt: ${items.length}`);
+  refreshWizyty();
+});
+
+// =======================================================
+// 3. REMANENT (INWENTARZ)
+// =======================================================
+async function loadRemanent() {
+  const year = Number(document.getElementById('remanent-year-select').value);
+  const filterQ = document.getElementById('remanent-search').value.trim().toLowerCase();
+  const threshold = parseInt(await DB.getSetting('low_stock_threshold', '3'), 10) || 3;
+
+  const items = await DB.getInventoryItems(year);
+  const tbody = document.getElementById('remanent-table-body');
+  tbody.innerHTML = '';
+
+  let totalValue = 0;
+
+  items.forEach((item, idx) => {
+    totalValue += Number(item.value) || 0;
+    if (filterQ && !(item.name || '').toLowerCase().includes(filterQ)) return;
+
+    const qty = Number(item.quantity) || 0;
+    const actual = Number(item.actual_quantity) || 0;
+    const price = Number(item.purchase_price) || 0;
+    const val = Number(item.value) || 0;
+    const diff = actual - qty;
+
+    const tr = document.createElement('tr');
+    tr.dataset.id = item.id;
+    if (item.id === selectedInvRowId) tr.classList.add('selected-row');
+    if (qty === 0) tr.classList.add('zero-stock');
+    else if (qty <= threshold) tr.classList.add('low-stock');
+
+    const diffColor = diff > 0 ? '#27ae60' : diff < 0 ? '#e74c3c' : '#2c3e50';
+    const imgTag = item.image_data ? `<img src="${item.image_data}" class="thumb-img" alt="" />` : '';
+
+    tr.innerHTML = `
+      <td>${idx + 1}</td>
+      <td>${imgTag}<strong>${escapeHtml(item.name)}</strong></td>
+      <td class="center">${escapeHtml(item.unit)}</td>
+      <td class="num">${price.toFixed(2)}</td>
+      <td class="num">${qty.toFixed(3)}</td>
+      <td class="num">${val.toFixed(2)}</td>
+      <td class="num">${actual.toFixed(3)}</td>
+      <td class="num" style="color:${diffColor}; font-weight:700;">${diff >= 0 ? '+' : ''}${diff.toFixed(3)}</td>
+      <td class="center">
+        <button class="btn btn-neutral btn-sm btn-edit-inv">✏️</button>
+        <button class="btn btn-danger btn-sm btn-del-inv">🗑</button>
+      </td>
+    `;
+
+    tr.addEventListener('click', () => {
+      selectedInvRowId = item.id;
+      document.querySelectorAll('#remanent-table-body tr').forEach((r) => r.classList.remove('selected-row'));
+      tr.classList.add('selected-row');
+    });
+
+    tr.querySelector('.btn-edit-inv').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openInvModal(item);
+    });
+
+    tr.querySelector('.btn-del-inv').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (confirm(`Usunąć towar "${item.name}"?`)) {
+        await DB.deleteInventoryItem(item.id);
+        loadRemanent();
+      }
+    });
+
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById('remanent-total-label').textContent = `ŁĄCZNA WARTOŚĆ SPISU: ${totalValue.toFixed(2)} zł`;
+}
+
+async function moveInventoryRow(direction) {
+  if (!selectedInvRowId) return;
+  const year = Number(document.getElementById('remanent-year-select').value);
+  const items = await DB.getInventoryItems(year);
+  const idx = items.findIndex((x) => x.id === selectedInvRowId);
+  if (idx === -1) return;
+  const newIdx = idx + direction;
+  if (newIdx < 0 || newIdx >= items.length) return;
+
+  const ids = items.map((x) => x.id);
+  const [moved] = ids.splice(idx, 1);
+  ids.splice(newIdx, 0, moved);
+  await DB.updateInventoryLps(ids);
+  loadRemanent();
+}
+
+const invModal = document.getElementById('inv-modal');
+
+function recalcInvModal() {
+  const price = parseFloat(document.getElementById('inv-price').value) || 0;
+  const qty = parseFloat(document.getElementById('inv-qty').value) || 0;
+  const actual = parseFloat(document.getElementById('inv-actual').value) || 0;
+  const val = price * qty;
+  const diff = actual - qty;
+
+  document.getElementById('inv-calc-value').textContent = `${val.toFixed(2)} zł`;
+  const diffEl = document.getElementById('inv-calc-diff');
+  diffEl.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(3)}`;
+  diffEl.style.color = diff > 0 ? '#27ae60' : diff < 0 ? '#e74c3c' : '#2c3e50';
+}
+
+function openInvModal(item = null) {
+  document.getElementById('inv-modal-title').textContent = item ? 'Edytuj towar' : 'Dodaj towar';
+  document.getElementById('inv-id').value = item ? item.id : '';
+  document.getElementById('inv-name').value = item ? item.name : '';
+  document.getElementById('inv-unit').value = item ? item.unit : 'szt.';
+  document.getElementById('inv-price').value = item ? item.purchase_price : 0;
+  document.getElementById('inv-qty').value = item ? item.quantity : 0;
+  document.getElementById('inv-actual').value = item ? item.actual_quantity : 0;
+  document.getElementById('inv-image-file').value = '';
+
+  currentInvImageData = item && item.image_data ? item.image_data : '';
+  const prev = document.getElementById('inv-image-preview');
+  if (currentInvImageData) {
+    prev.src = currentInvImageData;
+    prev.style.display = 'inline-block';
+  } else {
+    prev.style.display = 'none';
+  }
+
+  recalcInvModal();
+  invModal.classList.add('open');
+  document.getElementById('inv-name').focus();
+}
+
+document.getElementById('inv-price').addEventListener('input', recalcInvModal);
+document.getElementById('inv-qty').addEventListener('input', recalcInvModal);
+document.getElementById('inv-actual').addEventListener('input', recalcInvModal);
+
+document.getElementById('inv-image-file').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const maxDim = 120;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      currentInvImageData = canvas.toDataURL('image/jpeg', 0.75);
+      const prev = document.getElementById('inv-image-preview');
+      prev.src = currentInvImageData;
+      prev.style.display = 'inline-block';
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+document.getElementById('btn-clear-inv-img').addEventListener('click', () => {
+  currentInvImageData = '';
+  document.getElementById('inv-image-file').value = '';
+  document.getElementById('inv-image-preview').style.display = 'none';
+});
+
+document.getElementById('btn-add-inv').addEventListener('click', () => openInvModal(null));
+document.getElementById('btn-cancel-inv').addEventListener('click', () => invModal.classList.remove('open'));
+document.getElementById('btn-inv-up').addEventListener('click', () => moveInventoryRow(-1));
+document.getElementById('btn-inv-down').addEventListener('click', () => moveInventoryRow(1));
+
+document.getElementById('btn-save-inv').addEventListener('click', async () => {
+  const id = document.getElementById('inv-id').value;
+  const year = Number(document.getElementById('remanent-year-select').value);
+  const payload = {
+    year,
+    name: document.getElementById('inv-name').value.trim(),
+    unit: document.getElementById('inv-unit').value.trim() || 'szt.',
+    purchase_price: parseFloat(document.getElementById('inv-price').value) || 0,
+    quantity: parseFloat(document.getElementById('inv-qty').value) || 0,
+    actual_quantity: parseFloat(document.getElementById('inv-actual').value) || 0,
+    image_data: currentInvImageData
+  };
+
+  if (!payload.name) {
+    alert('Podaj nazwę towaru.');
+    return;
+  }
+
+  if (id) {
+    await DB.updateInventoryItem(id, payload);
+  } else {
+    const existing = await DB.getInventoryItems(year);
+    payload.lp = existing.length + 1;
+    await DB.addInventoryItem(payload);
+  }
+
+  invModal.classList.remove('open');
+  loadRemanent();
+});
+
+document.getElementById('btn-print-inv').addEventListener('click', async () => {
+  const year = Number(document.getElementById('remanent-year-select').value);
+  const items = await DB.getInventoryItems(year);
+  const printDate = prompt('Podaj datę sporządzenia spisu (DD.MM.RRRR):', new Date().toLocaleDateString('pl-PL'));
+  if (!printDate) return;
+
+  let total = 0;
+  const rowsHtml = items.map((item, idx) => {
+    const qty = Number(item.quantity) || 0;
+    const price = Number(item.purchase_price) || 0;
+    const val = qty * price;
+    total += val;
+    return `
+      <tr>
+        <td style="text-align:center;">${idx + 1}</td>
+        <td>${escapeHtml(item.name)}</td>
+        <td style="text-align:center;">${escapeHtml(item.unit)}</td>
+        <td style="text-align:right;">${qty.toFixed(3)}</td>
+        <td style="text-align:right;">${price.toFixed(2)}</td>
+        <td style="text-align:right;">${val.toFixed(2)}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const printArea = document.getElementById('print-area');
+  printArea.style.display = 'block';
+  printArea.innerHTML = `
+    <h2 style="text-align:center; margin-bottom:4px;">SPIS Z NATURY ZA ROK ${year}</h2>
+    <p style="text-align:center; margin-bottom:16px;">sporządzony na dzień ${escapeHtml(printDate)} r.</p>
+    <table style="width:100%; border-collapse:collapse; font-size:11px;" border="1">
+      <thead>
+        <tr style="background:#e5e5e5;">
+          <th>Lp</th>
+          <th>Rodzaj materiału lub towaru handlowego</th>
+          <th>J.m.</th>
+          <th>Ilość</th>
+          <th>Cena jedn. (zł)</th>
+          <th>Wartość razem (zł)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+        <tr>
+          <td></td>
+          <td colspan="3">Spis zakończono na pozycji: ${items.length}</td>
+          <td style="text-align:right;"><strong>SUMA:</strong></td>
+          <td style="text-align:right;"><strong>${total.toFixed(2)} zł</strong></td>
+        </tr>
+      </tbody>
+    </table>
+    <div style="display:flex; justify-content:space-around; margin-top:45px; font-size:11px; text-align:center;">
+      <div>........................................<br/>podpis osoby sporządzającej</div>
+      <div>........................................<br/>podpis właściciela / komisji</div>
+    </div>
+  `;
+
+  window.print();
+  printArea.style.display = 'none';
+});
+
+// =======================================================
+// 4. WYCENY (KREATOR + ARCHIWUM + PDF)
+// =======================================================
+document.getElementById('subtab-wycena-creator').addEventListener('click', () => {
+  document.getElementById('subtab-wycena-creator').classList.add('active');
+  document.getElementById('subtab-wycena-archive').classList.remove('active');
+  document.getElementById('wycena-creator-panel').style.display = 'flex';
+  document.getElementById('wycena-archive-panel').style.display = 'none';
+  loadWyceny();
+});
+
+document.getElementById('subtab-wycena-archive').addEventListener('click', () => {
+  document.getElementById('subtab-wycena-archive').classList.add('active');
+  document.getElementById('subtab-wycena-creator').classList.remove('active');
+  document.getElementById('wycena-archive-panel').style.display = 'flex';
+  document.getElementById('wycena-creator-panel').style.display = 'none';
+  refreshWycenaArchive();
+});
+
+async function loadWyceny() {
+  const items = await DB.getValuationItems();
+  const taxPct = parseFloat(await DB.getSetting('tax_level', '12')) || 12;
+  const tbody = document.getElementById('wycena-table-body');
+  tbody.innerHTML = '';
+
+  let totalSale = 0;
+  let totalPurchase = 0;
+
+  for (const r of items) {
+    const purchase = Number(r.purchase_price) || 0;
+    const sale = Number(r.sale_price) || 0;
+    const qty = Number(r.quantity) || 0;
+    const val = Number(r.total_value) || (sale * qty);
+
+    totalSale += val;
+    totalPurchase += purchase * qty;
+
+    const tr = document.createElement('tr');
+    if (r.id === selectedWycenaRowId) tr.classList.add('selected-row');
+    tr.innerHTML = `
+      <td><strong>${escapeHtml(r.name)}</strong></td>
+      <td class="num">${purchase.toFixed(2)} zł</td>
+      <td class="num">${sale.toFixed(2)} zł</td>
+      <td class="num">${qty.toFixed(2)}</td>
+      <td class="num">${val.toFixed(2)} zł</td>
+      <td>${escapeHtml(r.notes)}</td>
+      <td class="center">
+        <button class="btn btn-neutral btn-sm btn-edit-wyc">✎</button>
+        <button class="btn btn-danger btn-sm btn-del-wyc">✕</button>
+      </td>
+    `;
+    tr.addEventListener('click', () => {
+      selectedWycenaRowId = r.id;
+      document.querySelectorAll('#wycena-table-body tr').forEach((x) => x.classList.remove('selected-row'));
+      tr.classList.add('selected-row');
+    });
+    tr.querySelector('.btn-edit-wyc').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openWycenaItemModal(r);
+    });
+    tr.querySelector('.btn-del-wyc').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await DB.deleteValuationItem(r.id);
+      loadWyceny();
+    });
+    tbody.appendChild(tr);
+  }
+
+  const grossMargin = totalSale - totalPurchase;
+  const tax = Math.max(0, grossMargin * (taxPct / 100));
+  const netProfit = grossMargin - tax;
+
+  document.getElementById('wycena-sum-brutto').textContent = `WARTOŚĆ OFERTY (BRUTTO): ${totalSale.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-tax').textContent = `PODATEK (${taxPct}% od marży): ${tax.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-net').textContent = `ZYSK NETTO: ${netProfit.toFixed(2)} zł`;
+}
+
+async function refreshWycenaArchive() {
+  const arch = await DB.getValuationArchive();
+  const tbody = document.getElementById('wycena-archive-body');
+  tbody.innerHTML = '';
+
+  for (const r of arch) {
+    const tr = document.createElement('tr');
+    const firstLine = (r.client_address || '').split('\n')[0] || 'Bez klienta';
+    tr.innerHTML = `
+      <td>${escapeHtml(r.archive_date || '')}</td>
+      <td>${escapeHtml(firstLine)}</td>
+      <td class="num">${(Number(r.total_value) || 0).toFixed(2)} zł</td>
+      <td class="center">
+        <button class="btn btn-primary btn-sm btn-res-arch">Przywróć</button>
+        <button class="btn btn-danger btn-sm btn-del-arch">Usuń</button>
+      </td>
+    `;
+    tr.querySelector('.btn-res-arch').addEventListener('click', async () => {
+      if (!confirm('Przywrócić tę ofertę do kreatora?')) return;
+      await DB.clearValuationItems();
+      activeWycenaArchiveId = r.id;
+      document.getElementById('wycena-client').value = r.client_address || '';
+      const list = Array.isArray(r.items) ? r.items : [];
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        await DB.addValuationItem({
+          position: i,
+          name: it.name || '',
+          purchase_price: it.purchase_price || 0,
+          margin: it.margin || 0,
+          sale_price: it.sale_price || 0,
+          quantity: it.quantity || 1,
+          notes: it.notes || ''
+        });
+      }
+      document.getElementById('subtab-wycena-creator').click();
+    });
+
+    tr.querySelector('.btn-del-arch').addEventListener('click', async () => {
+      await DB.deleteFromValuationArchive(r.id);
+      refreshWycenaArchive();
+    });
+
+    tbody.appendChild(tr);
+  }
+}
+
+const wycenaItemModal = document.getElementById('wycena-item-modal');
+
+function recalcWycenaItemModal() {
+  const purchase = parseFloat(document.getElementById('wycena-item-purchase').value) || 0;
+  const margin = parseFloat(document.getElementById('wycena-item-margin').value) || 0;
+  const sale = parseFloat(document.getElementById('wycena-item-sale').value) || 0;
+  const qty = parseFloat(document.getElementById('wycena-item-qty').value) || 0;
+  document.getElementById('wycena-item-total').textContent = `${(sale * qty).toFixed(2)} zł`;
+  return { purchase, margin, sale, qty };
+}
+
+async function openWycenaItemModal(row = null) {
+  const sel = document.getElementById('wycena-from-inv');
+  sel.innerHTML = '<option value="">-- Wybierz towar z remanentu (opcjonalnie) --</option>';
+  const currY = new Date().getFullYear();
+  let inv = await DB.getInventoryItems(currY);
+  if (!inv.length) inv = await DB.getInventoryItems(currY - 1);
+  inv.forEach((it, idx) => {
+    const opt = new Option(`${it.name} (${Number(it.purchase_price || 0).toFixed(2)} zł)`, String(idx));
+    sel.add(opt);
+  });
+
+  sel.onchange = () => {
+    const idx = parseInt(sel.value, 10);
+    if (!isNaN(idx) && inv[idx]) {
+      const p = Number(inv[idx].purchase_price) || 0;
+      document.getElementById('wycena-item-name').value = inv[idx].name || '';
+      document.getElementById('wycena-item-purchase').value = p;
+      const m = parseFloat(document.getElementById('wycena-item-margin').value) || 0;
+      document.getElementById('wycena-item-sale').value = (p * (1 + m / 100)).toFixed(2);
+      recalcWycenaItemModal();
+    }
+  };
+
+  document.getElementById('wycena-item-modal-title').textContent = row && row.id ? 'Edytuj pozycję' : 'Nowa pozycja';
+  document.getElementById('wycena-item-id').value = row && row.id ? row.id : '';
+  document.getElementById('wycena-item-name').value = row ? (row.name || '') : '';
+  document.getElementById('wycena-item-notes').value = row ? (row.notes || '') : '';
+  document.getElementById('wycena-item-purchase').value = row ? (row.purchase_price || 0) : 0;
+  document.getElementById('wycena-item-margin').value = row ? (row.margin || 0) : 0;
+  document.getElementById('wycena-item-sale').value = row ? (row.sale_price || 0) : 0;
+  document.getElementById('wycena-item-qty').value = row ? (row.quantity || 1) : 1;
+  recalcWycenaItemModal();
+  wycenaItemModal.classList.add('open');
+}
+
+document.getElementById('wycena-item-purchase').addEventListener('input', () => {
+  const p = parseFloat(document.getElementById('wycena-item-purchase').value) || 0;
+  const m = parseFloat(document.getElementById('wycena-item-margin').value) || 0;
+  document.getElementById('wycena-item-sale').value = (p * (1 + m / 100)).toFixed(2);
+  recalcWycenaItemModal();
+});
+
+document.getElementById('wycena-item-margin').addEventListener('input', () => {
+  const p = parseFloat(document.getElementById('wycena-item-purchase').value) || 0;
+  const m = parseFloat(document.getElementById('wycena-item-margin').value) || 0;
+  document.getElementById('wycena-item-sale').value = (p * (1 + m / 100)).toFixed(2);
+  recalcWycenaItemModal();
+});
+
+document.getElementById('wycena-item-sale').addEventListener('input', () => {
+  const p = parseFloat(document.getElementById('wycena-item-purchase').value) || 0;
+  const s = parseFloat(document.getElementById('wycena-item-sale').value) || 0;
+  if (p > 0) {
+    document.getElementById('wycena-item-margin').value = (((s / p) - 1) * 100).toFixed(1);
+  }
+  recalcWycenaItemModal();
+});
+
+document.getElementById('wycena-item-qty').addEventListener('input', recalcWycenaItemModal);
+
+document.getElementById('btn-add-wycena-item').addEventListener('click', () => openWycenaItemModal(null));
+document.getElementById('btn-cancel-wycena-item').addEventListener('click', () => wycenaItemModal.classList.remove('open'));
+
+document.getElementById('btn-save-wycena-item').addEventListener('click', async () => {
+  const id = document.getElementById('wycena-item-id').value;
+  const payload = {
+    name: document.getElementById('wycena-item-name').value.trim(),
+    notes: document.getElementById('wycena-item-notes').value.trim(),
+    purchase_price: parseFloat(document.getElementById('wycena-item-purchase').value) || 0,
+    margin: parseFloat(document.getElementById('wycena-item-margin').value) || 0,
+    sale_price: parseFloat(document.getElementById('wycena-item-sale').value) || 0,
+    quantity: parseFloat(document.getElementById('wycena-item-qty').value) || 0
+  };
+  if (id) await DB.updateValuationItem(id, payload);
+  else {
+    const existing = await DB.getValuationItems();
+    payload.position = existing.length;
+    await DB.addValuationItem(payload);
+  }
+  wycenaItemModal.classList.remove('open');
+  loadWyceny();
+});
+
+document.getElementById('btn-wycena-clear').addEventListener('click', async () => {
+  if (!confirm('Wyczyścić listę wyceny?')) return;
+  await DB.clearValuationItems();
+  activeWycenaArchiveId = null;
+  document.getElementById('wycena-client').value = '';
+  loadWyceny();
+});
+
+document.getElementById('btn-wycena-up').addEventListener('click', async () => {
+  if (!selectedWycenaRowId) return;
+  const items = await DB.getValuationItems();
+  const idx = items.findIndex((x) => x.id === selectedWycenaRowId);
+  if (idx > 0) {
+    const ids = items.map((x) => x.id);
+    [ids[idx - 1], ids[idx]] = [ids[idx], ids[idx - 1]];
+    await DB.updateValuationPositions(ids);
+    loadWyceny();
+  }
+});
+
+document.getElementById('btn-wycena-down').addEventListener('click', async () => {
+  if (!selectedWycenaRowId) return;
+  const items = await DB.getValuationItems();
+  const idx = items.findIndex((x) => x.id === selectedWycenaRowId);
+  if (idx !== -1 && idx < items.length - 1) {
+    const ids = items.map((x) => x.id);
+    [ids[idx + 1], ids[idx]] = [ids[idx], ids[idx + 1]];
+    await DB.updateValuationPositions(ids);
+    loadWyceny();
+  }
+});
+
+document.getElementById('btn-wycena-archive').addEventListener('click', async () => {
+  const items = await DB.getValuationItems();
+  const client = document.getElementById('wycena-client').value;
+  const total = items.reduce((acc, r) => acc + (Number(r.total_value) || 0), 0);
+
+  if (activeWycenaArchiveId !== null) {
+    if (confirm('Zaktualizować istniejący wpis w archiwum? (Anuluj = zapisz jako nowy)')) {
+      await DB.updateValuationInArchive(activeWycenaArchiveId, client, items, total);
+      alert('Zaktualizowano wpis w archiwum.');
+      return;
+    }
+  }
+  await DB.saveValuationToArchive(client, items, total);
+  activeWycenaArchiveId = null;
+  alert('Oferta zapisana w archiwum.');
+});
+
+document.getElementById('btn-wycena-pdf').addEventListener('click', async () => {
+  const items = await DB.getValuationItems();
+  if (!items.length) return;
+  const client = document.getElementById('wycena-client').value;
+  let total = 0;
+  const rowsHtml = items.map((it, i) => {
+    const val = Number(it.total_value) || 0;
+    total += val;
+    return `
+      <tr>
+        <td style="text-align:center;">${i + 1}</td>
+        <td>${escapeHtml(it.name)}${it.notes ? `<br/><small style="color:#555;">${escapeHtml(it.notes)}</small>` : ''}</td>
+        <td style="text-align:right;">${(Number(it.sale_price) || 0).toFixed(2)}</td>
+        <td style="text-align:right;">${(Number(it.quantity) || 0).toFixed(2)}</td>
+        <td style="text-align:right;">${val.toFixed(2)}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const printArea = document.getElementById('print-area');
+  printArea.style.display = 'block';
+  printArea.innerHTML = `
+    <h2 style="text-align:center; margin-bottom:16px;">OFERTA HANDLOWA</h2>
+    <p style="margin-bottom:4px; font-size:11px;"><strong>ZAMAWIAJĄCY / ADRESAT:</strong></p>
+    <p style="margin-bottom:16px; white-space:pre-line;">${escapeHtml(client || '...')}</p>
+    <table style="width:100%; border-collapse:collapse; font-size:11px;" border="1">
+      <thead>
+        <tr style="background:#e5e5e5;">
+          <th>Lp</th>
+          <th>Nazwa towaru / usługi</th>
+          <th>Cena J.</th>
+          <th>Ilość</th>
+          <th>Wartość</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+        <tr>
+          <td colspan="4" style="text-align:right;"><strong>SUMA:</strong></td>
+          <td style="text-align:right;"><strong>${total.toFixed(2)} zł</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+  window.print();
+  printArea.style.display = 'none';
+});
+
+// =======================================================
+// 5. NOTATKI
+// =======================================================
+const noteModal = document.getElementById('note-modal');
+
+function openNoteModal(note = null) {
+  document.getElementById('note-modal-title').textContent = note && note.id ? 'Edytuj notatkę' : 'Nowa notatka';
+  document.getElementById('note-id').value = note && note.id ? note.id : '';
+  document.getElementById('note-title').value = note ? (note.title || '') : '';
+  document.getElementById('note-urgent').checked = note ? Boolean(note.urgent) : false;
+  document.getElementById('note-content').value = note ? (note.content || '') : '';
+  noteModal.classList.add('open');
+}
+
+document.getElementById('btn-add-note').addEventListener('click', () => openNoteModal(null));
+document.getElementById('btn-cancel-note').addEventListener('click', () => noteModal.classList.remove('open'));
+
+document.getElementById('btn-save-note').addEventListener('click', async () => {
+  const id = document.getElementById('note-id').value;
+  const payload = {
+    title: document.getElementById('note-title').value.trim() || 'Bez tytułu',
+    urgent: document.getElementById('note-urgent').checked,
+    content: document.getElementById('note-content').value.trim()
+  };
+  if (id) await DB.updateNote(id, payload);
+  else await DB.addNote(payload);
+  noteModal.classList.remove('open');
+  loadNotes();
+});
+
+async function loadNotes() {
+  const q = (document.getElementById('note-search').value || '').trim().toLowerCase();
+  const list = await DB.getAllNotes();
+  const filtered = q ? list.filter((n) => `${n.title || ''} ${n.content || ''}`.toLowerCase().includes(q)) : list;
+  const container = document.getElementById('notes-list');
+  container.innerHTML = '';
+
+  if (!filtered.length) {
+    container.innerHTML = '<p style="color:#7f8c8d; text-align:center;">Brak notatek.</p>';
+    return;
+  }
+
+  for (const n of filtered) {
+    const div = document.createElement('div');
+    div.className = `note-card ${n.urgent ? 'urgent' : ''}`;
+    div.innerHTML = `
+      <div class="row-gap" style="justify-content:space-between; margin-bottom:6px;">
+        <strong>${n.urgent ? '🔥 ' : ''}${escapeHtml(n.title)}</strong>
+        <small style="color:#7f8c8d;">${escapeHtml((n.created_at || '').slice(0, 16).replace('T', ' '))}</small>
+      </div>
+      <div style="white-space:pre-wrap; font-size:13.5px; margin-bottom:8px;">${escapeHtml(n.content)}</div>
+      <div class="row-gap">
+        <button class="btn btn-neutral btn-sm btn-edit-note">Edytuj</button>
+        <button class="btn btn-danger btn-sm btn-del-note">Usuń</button>
+      </div>
+    `;
+    div.querySelector('.btn-edit-note').addEventListener('click', () => openNoteModal(n));
+    div.querySelector('.btn-del-note').addEventListener('click', async () => {
+      if (confirm('Usunąć tę notatkę?')) {
+        await DB.deleteNote(n.id);
+        loadNotes();
+      }
+    });
+    container.appendChild(div);
+  }
+}
+
+document.getElementById('note-search').addEventListener('input', loadNotes);
+
+// =======================================================
+// 6. KOPIA ZAPASOWA (SZYFROWANA) + SYNCTHING + USTAWIENIA
+// =======================================================
+document.getElementById('btn-connect-syncthing').addEventListener('click', async () => {
+  if (!('showDirectoryPicker' in window)) {
+    alert('Twoja przeglądarka nie obsługuje showDirectoryPicker. Użyj eksportu pliku.');
+    return;
+  }
+  try {
+    syncthingDirHandle = await window.showDirectoryPicker();
+    alert('Folder Syncthing został podłączony.');
+  } catch (err) {
+    if (err.name !== 'AbortError') alert('Błąd wyboru folderu: ' + err.message);
+  }
+});
+
+document.getElementById('btn-export-encrypted').addEventListener('click', async () => {
+  const pass = document.getElementById('backup-password').value;
+  if (!pass) {
+    alert('Wpisz hasło do zaszyfrowania kopii zapasowej.');
+    return;
+  }
+  try {
+    const snapshot = await DB.exportFullSnapshot();
+    const encryptedText = await encryptBackupObject(snapshot, pass);
+    const filename = `moje_biuro_backup_${todayISO()}.enc.json`;
+
+    if (syncthingDirHandle) {
+      try {
+        const fh = await syncthingDirHandle.getFileHandle(filename, { create: true });
+        const w = await fh.createWritable();
+        await w.write(encryptedText);
+        await w.close();
+      } catch (e) {
+        console.warn('Zapis do folderu Syncthing nieudany, pobieram plik:', e);
+      }
+    }
+
+    const blob = new Blob([encryptedText], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    alert('Błąd szyfrowania: ' + err.message);
+  }
+});
+
+document.getElementById('btn-import-encrypted').addEventListener('click', async () => {
+  const fileInput = document.getElementById('restore-file-input');
+  const pass = document.getElementById('restore-password').value;
+  if (!fileInput.files || !fileInput.files[0]) {
+    alert('Wybierz plik kopii zapasowej (.enc.json).');
+    return;
+  }
+  if (!pass) {
+    alert('Podaj hasło do odszyfrowania pliku.');
+    return;
+  }
+
+  try {
+    const text = await fileInput.files[0].text();
+    const snapshot = await decryptBackupFileText(text, pass);
+    await DB.restoreFullSnapshot(snapshot);
+    await loadSettingsUI();
+    await refreshDziennik();
+    await refreshWizyty();
+    await loadRemanent();
+    await loadWyceny();
+    await loadNotes();
+    alert('Kopia zapasowa została pomyślnie odszyfrowana i wczytana!');
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+async function loadSettingsUI() {
+  document.getElementById('set-tax').value = await DB.getSetting('tax_level', '12');
+  document.getElementById('set-margin').value = await DB.getSetting('store_margin', '20');
+  document.getElementById('set-low-stock').value = await DB.getSetting('low_stock_threshold', '3');
+}
+
+document.getElementById('btn-save-settings').addEventListener('click', async () => {
+  await DB.saveSetting('tax_level', document.getElementById('set-tax').value);
+  await DB.saveSetting('store_margin', document.getElementById('set-margin').value);
+  await DB.saveSetting('low_stock_threshold', document.getElementById('set-low-stock').value);
+  alert('Ustawienia zapisane.');
+});
+
+// =======================================================
+// ZDARZENIA NAWIGACJI I INICJALIZACJA
+// =======================================================
+document.getElementById('cal-prev').addEventListener('click', () => {
+  viewMonth--;
+  if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+  renderCalendar();
+});
+
+document.getElementById('cal-next').addEventListener('click', () => {
+  viewMonth++;
+  if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+  renderCalendar();
+});
+
+document.getElementById('btn-today').addEventListener('click', () => {
+  selectedDate = todayISO();
+  const [y, m] = selectedDate.split('-').map(Number);
+  viewYear = y;
+  viewMonth = m - 1;
+  document.getElementById('dziennik-search').value = '';
+  refreshDziennik();
+});
+
+
+const debouncedLoadEntriesTable = debounce(loadEntriesTable, 250);
+const debouncedLoadRemanent = debounce(loadRemanent, 250);
+const debouncedLoadNotes = debounce(loadNotes, 250);
+
+document.getElementById('dziennik-search').addEventListener('input', debouncedLoadEntriesTable);
+document.getElementById('btn-clear-search').addEventListener('click', () => {
+  document.getElementById('dziennik-search').value = '';
+  loadEntriesTable();
+});
+
+document.getElementById('remanent-search').addEventListener('input', debouncedLoadRemanent);
+document.getElementById('note-search').addEventListener('input', debouncedLoadNotes);
+
+
+document.getElementById('btn-monthly-report').addEventListener('click', () => generateReport(false));
+document.getElementById('btn-yearly-report').addEventListener('click', () => generateReport(true));
+
+
+
+
+
+document.getElementById('btn-toggle-vcal').addEventListener('click', (e) => {
+  visitFullMonth = !visitFullMonth;
+  e.target.textContent = visitFullMonth ? '▲ Zwiń do 2 tygodni' : '▼ Rozwiń pełny miesiąc';
+  refreshWizyty();
+});
+
+document.getElementById('vcal-prev').addEventListener('click', () => {
+  visitMonth--;
+  if (visitMonth < 0) { visitMonth = 11; visitYear--; }
+  refreshWizyty();
+});
+
+document.getElementById('vcal-next').addEventListener('click', () => {
+  visitMonth++;
+  if (visitMonth > 11) { visitMonth = 0; visitYear++; }
+  refreshWizyty();
+});
+
+document.getElementById('btn-visit-today').addEventListener('click', () => {
+  visitSelectedDate = todayISO();
+  const [y, m] = visitSelectedDate.split('-').map(Number);
+  visitYear = y;
+  visitMonth = m - 1;
+  refreshWizyty();
+});
+
+async function init() {
+  const currY = new Date().getFullYear();
+  const dzYearSel = document.getElementById('dziennik-year-select');
+  const remYearSel = document.getElementById('remanent-year-select');
+
+  for (let y = currY - 2; y <= currY + 4; y++) {
+    const opt1 = new Option(String(y), String(y));
+    const opt2 = new Option(String(y), String(y));
+    if (y === currY) { opt1.selected = true; opt2.selected = true; }
+    dzYearSel.add(opt1);
+    remYearSel.add(opt2);
+  }
+
+  dzYearSel.addEventListener('change', refreshYearlyReport);
+  remYearSel.addEventListener('change', loadRemanent);
+
+  await loadSettingsUI();
+  await refreshDziennik();
+}
+
+init();
