@@ -23,9 +23,74 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+// Oczyszczanie treści edytora: zachowuje bezpieczne formatowanie potrzebne
+// raportom (zwłaszcza żółte przychody i pomarańczowe koszty), usuwa aktywny HTML.
+function sanitizeRichHtml(html) {
+  const parsed = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  const allowedTags = new Set([
+    'B', 'STRONG', 'I', 'EM', 'U', 'P', 'BR', 'DIV', 'SPAN',
+    'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE'
+  ]);
+  const blockedTags = new Set([
+    'SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH',
+    'FORM', 'INPUT', 'BUTTON', 'LINK', 'META', 'VIDEO', 'AUDIO'
+  ]);
+
+  const safeColor = (value) => {
+    const v = String(value || '').trim().toLowerCase();
+    if (/^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/.test(v)) return v;
+    if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/.test(v)) return v;
+    return '';
+  };
+
+  const cleanNode = (node) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      if (blockedTags.has(child.tagName)) {
+        child.remove();
+        continue;
+      }
+      cleanNode(child);
+      if (!allowedTags.has(child.tagName)) {
+        child.replaceWith(...Array.from(child.childNodes));
+        continue;
+      }
+
+      const style = child.getAttribute('style') || '';
+      const parsedStyle = document.createElement('span');
+      parsedStyle.setAttribute('style', style);
+      const safeStyles = [];
+      const bg = safeColor(parsedStyle.style.backgroundColor);
+      const color = safeColor(parsedStyle.style.color);
+      if (bg) safeStyles.push(`background-color:${bg}`);
+      if (color) safeStyles.push(`color:${color}`);
+      if (['bold', '600', '700', '800', '900'].includes(parsedStyle.style.fontWeight)) {
+        safeStyles.push('font-weight:bold');
+      }
+      if (parsedStyle.style.fontStyle === 'italic') safeStyles.push('font-style:italic');
+      if (parsedStyle.style.textDecorationLine === 'underline' || parsedStyle.style.textDecoration.includes('underline')) {
+        safeStyles.push('text-decoration:underline');
+      }
+      if (child.tagName === 'PRE') {
+        safeStyles.push('white-space:pre-wrap');
+        safeStyles.push('font-family:monospace');
+        safeStyles.push('margin:0');
+      }
+      for (const attr of Array.from(child.attributes)) child.removeAttribute(attr.name);
+      if (safeStyles.length) child.setAttribute('style', safeStyles.join(';'));
+    }
+  };
+
+  cleanNode(parsed.body);
+  return parsed.body.innerHTML;
+}
+
 // =======================================================
-// STAN APLIKACJI
+// STAN APLIKACJI I SESJI
 // =======================================================
+const SYNC_DB_FILENAME = 'moje_biuro_db.enc.json';
+const SYNC_DB_PREV_FILENAME = 'moje_biuro_db_prev.enc.json';
+
 let selectedDate = todayISO();
 let viewYear = new Date().getFullYear();
 let viewMonth = new Date().getMonth();
@@ -43,12 +108,13 @@ let currentInvImageData = '';
 let selectedWycenaRowId = null;
 let activeWycenaArchiveId = null;
 let syncthingDirHandle = null;
+let sessionPassword = null;
 
 // =======================================================
 // NAWIGACJA MENU BOCZNEGO
 // =======================================================
 function switchView(target) {
-  document.querySelectorAll('.menu-btn').forEach((b) => {
+  document.querySelectorAll('.menu-btn[data-view]').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === target);
   });
   document.querySelectorAll('.view-section').forEach((sec) => {
@@ -61,7 +127,7 @@ function switchView(target) {
   if (target === 'notatki') loadNotes();
 }
 
-document.querySelectorAll('.menu-btn').forEach((btn) => {
+document.querySelectorAll('.menu-btn[data-view]').forEach((btn) => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
 
@@ -74,16 +140,14 @@ const MONTH_NAMES = [
   'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
 ];
 
-
 async function renderCalendar() {
   const grid = document.getElementById('cal-grid');
   const label = document.getElementById('cal-month-label');
   const ymStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
   label.textContent = ymStr;
 
-  // Pobieramy kropki tylko dla bieżącego roku lub miesiąca, aby nie skanować całej historii
   const eventsByDate = await DB.getEventTypesByDate(String(viewYear));
-  grid.innerHTML = '';;
+  grid.innerHTML = '';
 
   for (const wd of WEEKDAYS) {
     const el = document.createElement('div');
@@ -202,11 +266,11 @@ async function loadEntriesTable() {
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${row.date}</td>
+      <td>${escapeHtml(row.date)}</td>
       <td><strong>${escapeHtml(row.address)}</strong></td>
       <td class="num" style="color:#27ae60;">${rev.toFixed(2)} zł</td>
       <td class="num" style="color:#c0392b;">${cost.toFixed(2)} zł</td>
-      <td>${row.description_html || ''}</td>
+      <td class="entry-description">${sanitizeRichHtml(row.description_html)}</td>
       <td class="center">
         <button class="btn btn-neutral btn-sm btn-edit-entry" title="Edytuj">✏️</button>
         <button class="btn btn-danger btn-sm btn-del-entry" title="Usuń">🗑</button>
@@ -262,7 +326,7 @@ function extractColoredNumbersAndShops(htmlList) {
 
   for (const html of htmlList) {
     if (!html) continue;
-    container.innerHTML = html;
+    container.innerHTML = sanitizeRichHtml(html);
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, null);
     let node;
     while ((node = walker.nextNode())) {
@@ -312,12 +376,9 @@ async function generateReport(isYearly = false) {
   const monthStr = selectedDate.slice(0, 7);
   const periodLabel = isYearly ? String(year) : monthStr;
 
-  let descriptions = [];
-    if (isYearly) {
-      descriptions = await DB.getDescriptionsForYear(year);
-    } else {
-      descriptions = await DB.getAllDescriptionsForMonth(monthStr);
-    }
+  const descriptions = isYearly
+    ? await DB.getDescriptionsForYear(year)
+    : await DB.getAllDescriptionsForMonth(monthStr);
 
   const { totalYellow, totalOrange, totalRed, shopStats } = extractColoredNumbersAndShops(descriptions);
   const taxRate = (parseFloat(await DB.getSetting('tax_level', '12')) || 12) / 100;
@@ -333,26 +394,26 @@ async function generateReport(isYearly = false) {
     let totalBlue = 0;
     for (const [phrase, count] of entries) {
       totalBlue += count;
-      lines.push(`<span style="background-color:#55fffe; color:#000;">${escapeHtml(phrase)}: ${count} szt.</span>`);
+      lines.push(`<span style="background-color:#55ffff; color:#000;">${escapeHtml(phrase)}: ${count} szt.</span>`);
     }
     const totalMarginVal = totalBlue * storeMargin;
     lines.push('----------------------------------------');
     lines.push(
-      `ŁĄCZNIE: <span style="background-color:#55fffe; color:#000;">${totalBlue} szt.</span> | ` +
-      `KWOTA: <span style="background-color:#55fffe; color:#000;">${totalMarginVal.toFixed(2)} zł</span>`
+      `ŁĄCZNIE: <span style="background-color:#55ffff; color:#000;">${totalBlue} szt.</span> | ` +
+      `KWOTA: <span style="background-color:#55ffff; color:#000;">${totalMarginVal.toFixed(2)} zł</span>`
     );
     shopsHtml = lines.join('\n');
   }
 
   const titlePrefix = isYearly ? 'RAPORT ROCZNY' : 'RAPORT MIESIĘCZNY';
-  const summaryHtml = `<pre style="font-family:'Courier New', monospace; font-size:13px;">
+  const summaryHtml = `<pre style="font-family:'Courier New', monospace; font-size:13px; white-space:pre-wrap; margin:0;">
 <span style="background-color:#E5E5E5; color:#000;">////////////////////////////////////////</span>
 <b>${isYearly ? 'Raport roczny' : 'Raport miesięczny'}:    ${periodLabel}</b>
 ========================================
-Przychody:            <span style="background-color:#ffff01; color:#000;">${totalYellow.toFixed(2).padStart(10)} zł</span>
+Przychody:            <span style="background-color:#ffff00; color:#000;">${totalYellow.toFixed(2).padStart(10)} zł</span>
 W tym bezgotówkowo:   <span style="background-color:#e74c3c; color:#fff;">${totalRed.toFixed(2).padStart(10)} zł</span>
 
-Koszty:               <span style="background-color:#ffaa01; color:#000;">${totalOrange.toFixed(2).padStart(10)} zł</span>
+Koszty:               <span style="background-color:#ffaa00; color:#000;">${totalOrange.toFixed(2).padStart(10)} zł</span>
 ----------------------------------------
 ZYSK:                 <span style="background-color:#008000; color:#fff;">${diff.toFixed(2).padStart(10)} zł</span>
 PODATEK (${Math.round(taxRate * 100)}%):        <span style="background-color:#FF0000; color:#fff;">${tax.toFixed(2).padStart(10)} zł</span>
@@ -391,7 +452,7 @@ function openEntryModal(row = null) {
   document.getElementById('entry-address').value = row ? row.address : '';
   document.getElementById('entry-revenue').value = row ? row.revenue : 0;
   document.getElementById('entry-cost').value = row ? row.cost : 0;
-  entryEditor.innerHTML = row ? (row.description_html || '') : '';
+  entryEditor.innerHTML = row ? sanitizeRichHtml(row.description_html) : '';
   entryModal.classList.add('open');
   document.getElementById('entry-address').focus();
 }
@@ -439,7 +500,7 @@ document.getElementById('btn-save-entry').addEventListener('click', async () => 
     address: document.getElementById('entry-address').value.trim(),
     revenue: parseFloat(document.getElementById('entry-revenue').value) || 0,
     cost: parseFloat(document.getElementById('entry-cost').value) || 0,
-    description_html: entryEditor.innerHTML
+    description_html: sanitizeRichHtml(entryEditor.innerHTML)
   };
 
   if (id) {
@@ -704,7 +765,6 @@ async function refreshWizyty() {
   const timeline = document.getElementById('visit-timeline');
   timeline.innerHTML = html;
 
-  // Podpinamy zdarzenia
   document.querySelectorAll('#view-wizyty .visit-chip').forEach((chip) => {
     chip.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1580,26 +1640,221 @@ async function loadNotes() {
   }
 }
 
-document.getElementById('note-search').addEventListener('input', loadNotes);
+// =======================================================
+// 6. SESJA, SYNCTHING, KOPIA ZAPASOWA I USTAWIENIA
+// =======================================================
+async function updateAuthFolderUI() {
+  const statusEl = document.getElementById('auth-folder-status');
+  const grantBtn = document.getElementById('btn-auth-grant');
+  if (!statusEl || !grantBtn) return;
 
-// =======================================================
-// 6. KOPIA ZAPASOWA (SZYFROWANA) + SYNCTHING + USTAWIENIA
-// =======================================================
+  const localRev = Number(await DB.getRawSetting('local_revision', 0)) || 0;
+  const dirtyNote = localRev > 0
+    ? `<br/><span style="color:#d35400; font-weight:600;">⚠️ Lokalny licznik zmian (#${localRev}) — upewnij się, że otwierasz aktualny plik.</span>`
+    : '';
+
+  if (!syncthingDirHandle) {
+    statusEl.innerHTML = `Brak połączonego folderu Syncthing. Wybierz folder lub wskaż plik ręcznie.${dirtyNote}`;
+    grantBtn.style.display = 'none';
+    return;
+  }
+
+  const perm = await syncthingDirHandle.queryPermission({ mode: 'readwrite' });
+  if (perm === 'granted') {
+    statusEl.innerHTML = `✅ Folder gotowy: <strong>${escapeHtml(syncthingDirHandle.name)}</strong>${dirtyNote}`;
+    grantBtn.style.display = 'none';
+  } else {
+    statusEl.innerHTML = `⚠️ Folder <strong>${escapeHtml(syncthingDirHandle.name)}</strong> wymaga potwierdzenia zgody na tę sesję.${dirtyNote}`;
+    grantBtn.style.display = 'inline-flex';
+  }
+}
+
+document.getElementById('btn-auth-grant').addEventListener('click', async () => {
+  if (!syncthingDirHandle) return;
+  const res = await syncthingDirHandle.requestPermission({ mode: 'readwrite' });
+  if (res === 'granted') await updateAuthFolderUI();
+});
+
+document.getElementById('btn-auth-pick-dir').addEventListener('click', async () => {
+  if (!('showDirectoryPicker' in window)) {
+    alert('Twoja przeglądarka nie obsługuje wyboru folderu. Użyj ręcznego wyboru pliku w opcjach awaryjnych.');
+    return;
+  }
+  try {
+    syncthingDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    await DB.saveRawSetting('syncthing_dir_handle', syncthingDirHandle);
+    await updateAuthFolderUI();
+  } catch (err) {
+    if (err.name !== 'AbortError') alert('Błąd wyboru folderu: ' + err.message);
+  }
+});
+
+async function finalizeSessionLogin(password) {
+  sessionPassword = password;
+  document.getElementById('auth-password').value = '';
+  document.getElementById('auth-manual-file').value = '';
+  document.getElementById('auth-modal').classList.remove('open');
+
+  const backupPassEl = document.getElementById('backup-password');
+  if (backupPassEl) backupPassEl.value = password;
+
+  await loadSettingsUI();
+  await refreshDziennik();
+}
+
+document.getElementById('btn-auth-unlock').addEventListener('click', async () => {
+  const pass = document.getElementById('auth-password').value;
+  if (!pass) {
+    alert('Wpisz hasło.');
+    return;
+  }
+
+  try {
+    let fileText = null;
+    const manualInput = document.getElementById('auth-manual-file');
+    const targetFileName = document.getElementById('auth-db-filename').value.trim() || SYNC_DB_FILENAME;
+
+    if (manualInput.files && manualInput.files[0]) {
+      fileText = await manualInput.files[0].text();
+    } else if (syncthingDirHandle) {
+      let perm = await syncthingDirHandle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') {
+        perm = await syncthingDirHandle.requestPermission({ mode: 'readwrite' });
+      }
+      if (perm !== 'granted') {
+        alert('Brak uprawnień do folderu Syncthing.');
+        return;
+      }
+      const fh = await syncthingDirHandle.getFileHandle(targetFileName);
+      const file = await fh.getFile();
+      fileText = await file.text();
+    } else {
+      alert('Wybierz folder Syncthing albo wskaż plik w opcjach awaryjnych.');
+      return;
+    }
+
+    const snapshot = await decryptBackupFileText(fileText, pass);
+    try {
+      await DB.restoreFullSnapshot(snapshot, { force: false });
+    } catch (revErr) {
+      if (revErr.code === 'OLDER_REVISION') {
+        if (!confirm(`${revErr.message}\n\nCzy mimo to nadpisać lokalne dane starszym plikiem?`)) return;
+        await DB.restoreFullSnapshot(snapshot, { force: true });
+      } else {
+        throw revErr;
+      }
+    }
+
+    await finalizeSessionLogin(pass);
+  } catch (err) {
+    alert('Nie udało się otworzyć bazy: ' + err.message);
+  }
+});
+
+document.getElementById('btn-auth-new-db').addEventListener('click', async () => {
+  const pass = document.getElementById('auth-password').value;
+  if (!pass) {
+    alert('Najpierw wpisz hasło główne powyżej, którym zabezpieczysz nową bazę.');
+    return;
+  }
+  if (!confirm('Utworzyć nową, pustą bazę danych w tej sesji?')) return;
+  await DB.clearWorkingData();
+  await finalizeSessionLogin(pass);
+});
+
+async function writeEncryptedDatabaseToDisk(password, customFilename = null) {
+  const snapshot = await DB.exportFullSnapshot();
+  const encryptedText = await encryptBackupObject(snapshot, password);
+  const targetFileName = customFilename || document.getElementById('auth-db-filename').value.trim() || SYNC_DB_FILENAME;
+
+  if (syncthingDirHandle) {
+    let perm = await syncthingDirHandle.queryPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') {
+      perm = await syncthingDirHandle.requestPermission({ mode: 'readwrite' });
+    }
+    if (perm === 'granted') {
+      if (!customFilename) {
+        try {
+          const oldFh = await syncthingDirHandle.getFileHandle(targetFileName);
+          const oldText = await (await oldFh.getFile()).text();
+          const prevFh = await syncthingDirHandle.getFileHandle(SYNC_DB_PREV_FILENAME, { create: true });
+          const prevW = await prevFh.createWritable();
+          await prevW.write(oldText);
+          await prevW.close();
+        } catch (rotErr) {
+          if (rotErr.name !== 'NotFoundError') {
+            console.warn('Błąd rotacji poprzedniej kopii _prev:', rotErr);
+            alert('Uwaga: nie udało się zapisać kopii poprzedniej (_prev.enc.json). Kontynuuję zapis głównego pliku.');
+          }
+        }
+      }
+
+      const fh = await syncthingDirHandle.getFileHandle(targetFileName, { create: true });
+      const w = await fh.createWritable();
+      await w.write(encryptedText);
+      await w.close();
+
+      await DB.commitRevision(snapshot.revision);
+      return 'folder';
+    }
+  }
+
+  const blob = new Blob([encryptedText], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = targetFileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+  await DB.commitRevision(snapshot.revision);
+  return 'download';
+}
+
+document.getElementById('btn-logout-save').addEventListener('click', async () => {
+  const pass = sessionPassword || prompt('Podaj hasło do zaszyfrowania bazy przed wylogowaniem:');
+  if (!pass) return;
+
+  try {
+    const mode = await writeEncryptedDatabaseToDisk(pass);
+    await DB.clearWorkingData();
+    sessionPassword = null;
+
+    document.getElementById('entries-table-body').innerHTML = '';
+    document.getElementById('notes-list').innerHTML = '';
+    document.getElementById('remanent-table-body').innerHTML = '';
+    document.getElementById('wycena-table-body').innerHTML = '';
+
+    await updateAuthFolderUI();
+    document.getElementById('auth-modal').classList.add('open');
+
+    if (mode === 'folder') {
+      alert('Baza została zaszyfrowana, zapisana w folderze Syncthing i wyczyszczona z przeglądarki.');
+    } else {
+      alert('Brak dostępu do folderu — plik pobrano do Downloads — podmień nim ręcznie plik w folderze Syncthing. Baza lokalna została wyczyszczona.');
+    }
+  } catch (err) {
+    alert('Błąd podczas zapisu i wylogowania: ' + err.message);
+  }
+});
+
 document.getElementById('btn-connect-syncthing').addEventListener('click', async () => {
   if (!('showDirectoryPicker' in window)) {
     alert('Twoja przeglądarka nie obsługuje showDirectoryPicker. Użyj eksportu pliku.');
     return;
   }
   try {
-    syncthingDirHandle = await window.showDirectoryPicker();
-    alert('Folder Syncthing został podłączony.');
+    syncthingDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    await DB.saveRawSetting('syncthing_dir_handle', syncthingDirHandle);
+    await updateAuthFolderUI();
+    alert('Folder Syncthing został podłączony i zapamiętany.');
   } catch (err) {
     if (err.name !== 'AbortError') alert('Błąd wyboru folderu: ' + err.message);
   }
 });
 
 document.getElementById('btn-export-encrypted').addEventListener('click', async () => {
-  const pass = document.getElementById('backup-password').value;
+  const pass = document.getElementById('backup-password').value || sessionPassword;
   if (!pass) {
     alert('Wpisz hasło do zaszyfrowania kopii zapasowej.');
     return;
@@ -1626,9 +1881,111 @@ document.getElementById('btn-export-encrypted').addEventListener('click', async 
     a.href = url;
     a.download = filename;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+    await DB.commitRevision(snapshot.revision);
   } catch (err) {
     alert('Błąd szyfrowania: ' + err.message);
+  }
+});
+
+// === IMPORT JAWNEGO JSON-A Z KONWERTERA DESKTOP ===
+function validateDesktopMigrationSnapshot(snapshot) {
+  const requiredStores = [
+    'transactions', 'inventory', 'settings', 'visits', 'notes',
+    'valuation_items', 'valuation_archive'
+  ];
+
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    throw new Error('Plik nie zawiera prawidłowego obiektu JSON.');
+  }
+  if (snapshot.app !== 'Moje Biuro PWA') {
+    throw new Error('To nie jest plik migracyjny aplikacji Moje Biuro.');
+  }
+  if (snapshot.schema_version !== 3) {
+    throw new Error(`Nieobsługiwana wersja schematu (${snapshot.schema_version ?? 'brak'}). Oczekiwana wersja: 3.`);
+  }
+
+  for (const name of requiredStores) {
+    if (!Array.isArray(snapshot[name])) {
+      throw new Error(`Brak wymaganej tabeli „${name}” lub tabela nie jest tablicą.`);
+    }
+  }
+
+  // Sprawdzamy wyłącznie strukturę i klucze techniczne. Nie odczytujemy,
+  // nie wyświetlamy ani nie przeliczamy kwot i treści wpisów.
+  for (const name of requiredStores) {
+    const rows = snapshot[name];
+    const seen = new Set();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new Error(`Nieprawidłowy rekord w tabeli „${name}” (wiersz ${i + 1}).`);
+      }
+
+      const key = name === 'settings' ? row.key : row.id;
+      if (name === 'settings') {
+        if (typeof key !== 'string' || !key.trim()) {
+          throw new Error(`Brak klucza ustawienia (wiersz ${i + 1}).`);
+        }
+      } else if (!Number.isSafeInteger(Number(key)) || Number(key) < 1) {
+        throw new Error(`Nieprawidłowy identyfikator w tabeli „${name}” (wiersz ${i + 1}).`);
+      }
+
+      const normalizedKey = String(key);
+      if (seen.has(normalizedKey)) {
+        throw new Error(`Powtórzony klucz w tabeli „${name}”: ${normalizedKey}.`);
+      }
+      seen.add(normalizedKey);
+    }
+  }
+
+  return requiredStores;
+}
+
+document.getElementById('btn-import-desktop-json').addEventListener('click', async () => {
+  const fileInput = document.getElementById('desktop-json-file');
+  const file = fileInput.files && fileInput.files[0];
+  if (!file) {
+    alert('Wskaż plik core_PWA_import.json wygenerowany przez konwerter.');
+    return;
+  }
+
+  try {
+    const rawText = await file.text();
+    let snapshot;
+    try {
+      snapshot = JSON.parse(rawText);
+    } catch (_) {
+      throw new Error('Plik nie jest poprawnym JSON-em. Wybierz jawny plik core_PWA_import.json, a nie zaszyfrowaną kopię PWA.');
+    }
+
+    const stores = validateDesktopMigrationSnapshot(snapshot);
+    const count = stores.reduce((sum, name) => sum + snapshot[name].length, 0);
+    const summary = stores.map(name => `${name}: ${snapshot[name].length}`).join('\n');
+
+    const confirmed = confirm(
+      'Import zastąpi wszystkie obecne dane w tej przeglądarce.\n\n' +
+      `Plik: ${file.name}\nLiczba rekordów łącznie: ${count}\n\n${summary}\n\n` +
+      'Kwoty i treści rekordów nie będą wyświetlane ani przeliczane. Kontynuować?'
+    );
+    if (!confirmed) return;
+
+    // Całość jest zapisywana jedną transakcją IndexedDB przez istniejącą
+    // metodę DB.restoreFullSnapshot. W razie błędu transakcja zostanie cofnięta.
+    await DB.restoreFullSnapshot(snapshot, { force: true });
+
+    await loadSettingsUI();
+    await refreshDziennik();
+    await refreshWizyty();
+    await loadRemanent();
+    await loadWyceny();
+    await loadNotes();
+
+    fileInput.value = '';
+    alert('Migracja zakończona. Dane zostały wczytane do lokalnej bazy PWA. Sprawdź teraz widoki i raporty w aplikacji.');
+  } catch (err) {
+    alert('Nie udało się zaimportować pliku migracyjnego: ' + err.message);
   }
 });
 
@@ -1647,7 +2004,17 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
   try {
     const text = await fileInput.files[0].text();
     const snapshot = await decryptBackupFileText(text, pass);
-    await DB.restoreFullSnapshot(snapshot);
+    try {
+      await DB.restoreFullSnapshot(snapshot, { force: false });
+    } catch (revErr) {
+      if (revErr.code === 'OLDER_REVISION') {
+        if (!confirm(`${revErr.message}\n\nCzy mimo to nadpisać lokalne dane starszym plikiem?`)) return;
+        await DB.restoreFullSnapshot(snapshot, { force: true });
+      } else {
+        throw revErr;
+      }
+    }
+    sessionPassword = pass;
     await loadSettingsUI();
     await refreshDziennik();
     await refreshWizyty();
@@ -1697,7 +2064,6 @@ document.getElementById('btn-today').addEventListener('click', () => {
   refreshDziennik();
 });
 
-
 const debouncedLoadEntriesTable = debounce(loadEntriesTable, 250);
 const debouncedLoadRemanent = debounce(loadRemanent, 250);
 const debouncedLoadNotes = debounce(loadNotes, 250);
@@ -1711,13 +2077,8 @@ document.getElementById('btn-clear-search').addEventListener('click', () => {
 document.getElementById('remanent-search').addEventListener('input', debouncedLoadRemanent);
 document.getElementById('note-search').addEventListener('input', debouncedLoadNotes);
 
-
 document.getElementById('btn-monthly-report').addEventListener('click', () => generateReport(false));
 document.getElementById('btn-yearly-report').addEventListener('click', () => generateReport(true));
-
-
-
-
 
 document.getElementById('btn-toggle-vcal').addEventListener('click', (e) => {
   visitFullMonth = !visitFullMonth;
@@ -1761,8 +2122,9 @@ async function init() {
   dzYearSel.addEventListener('change', refreshYearlyReport);
   remYearSel.addEventListener('change', loadRemanent);
 
-  await loadSettingsUI();
-  await refreshDziennik();
+  syncthingDirHandle = await DB.getRawSetting('syncthing_dir_handle', null);
+  await updateAuthFolderUI();
+  document.getElementById('auth-password').focus();
 }
 
 init();

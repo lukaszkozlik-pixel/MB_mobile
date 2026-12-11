@@ -67,15 +67,36 @@ async function withStore(storeName, mode, callback) {
     const tx = db.transaction(storeName, mode);
     const store = tx.objectStore(storeName);
     let result;
+    let requestResult = Promise.resolve(undefined);
     try {
       result = callback(store);
+      // Podpinamy on-success/on-error od razu. Odczytywanie IDBRequest dopiero
+      // po tx.oncomplete może zawiesić Promise, bo zdarzenie requestu już minęło.
+      if (typeof IDBRequest !== 'undefined' && result instanceof IDBRequest) {
+        requestResult = reqToPromise(result);
+      }
     } catch (err) {
+      try { tx.abort(); } catch (_) {}
       reject(err);
       return;
     }
-    tx.oncomplete = () => resolve(result);
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.abortError || tx.error);
+    tx.oncomplete = async () => {
+      try {
+        const value = await requestResult;
+        if (mode === 'readwrite' && storeName !== 'settings') {
+          try {
+            await DB.markDirty();
+          } catch (e) {
+            console.warn('Nie udało się zaktualizować licznika zmian:', e);
+          }
+        }
+        resolve(value);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    tx.onerror = () => reject(tx.error || new Error('Błąd transakcji IndexedDB.'));
+    tx.onabort = () => reject(tx.error || new Error('Transakcja IndexedDB została przerwana.'));
   });
 }
 
@@ -103,7 +124,7 @@ function iterateCursor(indexOrStore, range, onItem) {
 }
 
 export const DB = {
-  // === USTAWIENIA ===
+  // === USTAWIENIA I REWIZJE ===
   async getSetting(key, defaultValue = null) {
     const db = await openDB();
     const tx = db.transaction('settings', 'readonly');
@@ -115,6 +136,29 @@ export const DB = {
     return withStore('settings', 'readwrite', (store) => {
       store.put({ key, value: String(value) });
     });
+  },
+
+  async getRawSetting(key, defaultValue = null) {
+    const db = await openDB();
+    const tx = db.transaction('settings', 'readonly');
+    const row = await reqToPromise(tx.objectStore('settings').get(key));
+    return row ? row.value : defaultValue;
+  },
+
+  async saveRawSetting(key, value) {
+    return withStore('settings', 'readwrite', (store) => {
+      store.put({ key, value });
+    });
+  },
+
+  async markDirty() {
+    const cur = Number(await this.getRawSetting('local_revision', 0)) || 0;
+    await this.saveRawSetting('local_revision', cur + 1);
+  },
+
+  async commitRevision(rev) {
+    const cur = Number(await this.getRawSetting('local_revision', 0)) || 0;
+    await this.saveRawSetting('local_revision', Math.max(cur, Number(rev) || 0));
   },
 
   // === TRANSAKCJE (DZIENNIK PRAC) ===
@@ -152,9 +196,7 @@ export const DB = {
       description_html: entry.description_html || '',
       category
     };
-    const db = await openDB();
-    const tx = db.transaction('transactions', 'readwrite');
-    return reqToPromise(tx.objectStore('transactions').add(record));
+    return withStore('transactions', 'readwrite', (store) => store.add(record));
   },
 
   async updateEntry(id, entry) {
@@ -174,7 +216,13 @@ export const DB = {
       description_html: entry.description_html || '',
       category
     };
-    return reqToPromise(store.put(updated));
+    const putReq = store.put(updated);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return putReq.result;
   },
 
   async deleteEntry(id) {
@@ -192,7 +240,6 @@ export const DB = {
     const store = tx.objectStore('transactions');
     const matches = [];
 
-    // Przejście od końca po kluczu głównym pozwala szybciej znaleźć najnowsze wpisy
     await new Promise((resolve, reject) => {
       const req = store.openCursor(null, 'prev');
       req.onsuccess = (e) => {
@@ -298,7 +345,11 @@ export const DB = {
 
     const descriptions = [];
     await iterateCursor(idx, range, (r) => {
-      if (r.description_html) descriptions.push(r.description_html);
+      // Wygenerowane raporty są archiwizowane w dzienniku, ale nie mogą
+      // ponownie wejść do obliczeń kolorowych (powodowałoby to podwajanie sum).
+      if (r.description_html && !/^RAPORT (?:MIESIĘCZNY|ROCZNY):/i.test(String(r.address || ''))) {
+        descriptions.push(r.description_html);
+      }
     });
     return descriptions;
   },
@@ -312,7 +363,11 @@ export const DB = {
 
     const descriptions = [];
     await iterateCursor(idx, range, (r) => {
-      if (r.description_html) descriptions.push(r.description_html);
+      // Wygenerowane raporty są archiwizowane w dzienniku, ale nie mogą
+      // ponownie wejść do obliczeń kolorowych (powodowałoby to podwajanie sum).
+      if (r.description_html && !/^RAPORT (?:MIESIĘCZNY|ROCZNY):/i.test(String(r.address || ''))) {
+        descriptions.push(r.description_html);
+      }
     });
     return descriptions;
   },
@@ -336,9 +391,7 @@ export const DB = {
       address: visit.address || '',
       description: visit.description || ''
     };
-    const db = await openDB();
-    const tx = db.transaction('visits', 'readwrite');
-    return reqToPromise(tx.objectStore('visits').add(record));
+    return withStore('visits', 'readwrite', (store) => store.add(record));
   },
 
   async updateVisit(id, visit) {
@@ -357,7 +410,13 @@ export const DB = {
       address: visit.address || '',
       description: visit.description || ''
     };
-    return reqToPromise(store.put(updated));
+    const putReq = store.put(updated);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return putReq.result;
   },
 
   async deleteVisit(id) {
@@ -384,13 +443,13 @@ export const DB = {
       urgent: Boolean(note.urgent),
       photos: Array.isArray(note.photos) ? note.photos : []
     };
-    const db = await openDB();
-    const tx = db.transaction('notes', 'readwrite');
-    const store = tx.objectStore('notes');
-    const newId = await reqToPromise(store.add(record));
-    existing.forEach((n, idx) => {
-      n.order = idx + 1;
-      store.put(n);
+    const newId = await withStore('notes', 'readwrite', (store) => {
+      const request = store.add(record);
+      existing.forEach((n, idx) => {
+        n.order = idx + 1;
+        store.put(n);
+      });
+      return request;
     });
     return newId;
   },
@@ -408,7 +467,13 @@ export const DB = {
       urgent: Boolean(note.urgent),
       photos: note.photos !== undefined ? note.photos : (existing.photos || [])
     };
-    return reqToPromise(store.put(updated));
+    const putReq = store.put(updated);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return putReq.result;
   },
 
   async deleteNote(id) {
@@ -442,9 +507,7 @@ export const DB = {
       value: price * qty,
       image_data: item.image_data || ''
     };
-    const db = await openDB();
-    const tx = db.transaction('inventory', 'readwrite');
-    return reqToPromise(tx.objectStore('inventory').add(record));
+    return withStore('inventory', 'readwrite', (store) => store.add(record));
   },
 
   async updateInventoryItem(id, item) {
@@ -466,7 +529,13 @@ export const DB = {
       value: price * qty,
       image_data: item.image_data !== undefined ? item.image_data : existing.image_data
     };
-    return reqToPromise(store.put(updated));
+    const putReq = store.put(updated);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return putReq.result;
   },
 
   async deleteInventoryItem(id) {
@@ -486,10 +555,11 @@ export const DB = {
         store.put(item);
       }
     }
-    return new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    await this.markDirty();
   },
 
   // === WYCENY (KREATOR I ARCHIWUM) ===
@@ -517,9 +587,7 @@ export const DB = {
       total_value: total,
       notes: item.notes || ''
     };
-    const db = await openDB();
-    const tx = db.transaction('valuation_items', 'readwrite');
-    return reqToPromise(tx.objectStore('valuation_items').add(record));
+    return withStore('valuation_items', 'readwrite', (store) => store.add(record));
   },
 
   async updateValuationItem(id, item) {
@@ -542,7 +610,13 @@ export const DB = {
       total_value: sale * qty,
       notes: item.notes || ''
     };
-    return reqToPromise(store.put(updated));
+    const putReq = store.put(updated);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return putReq.result;
   },
 
   async deleteValuationItem(id) {
@@ -568,10 +642,11 @@ export const DB = {
         store.put(item);
       }
     }
-    return new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    await this.markDirty();
   },
 
   async getValuationArchive() {
@@ -589,9 +664,7 @@ export const DB = {
       items: Array.isArray(items) ? items : [],
       total_value: Number(totalValue) || 0
     };
-    const db = await openDB();
-    const tx = db.transaction('valuation_archive', 'readwrite');
-    return reqToPromise(tx.objectStore('valuation_archive').add(record));
+    return withStore('valuation_archive', 'readwrite', (store) => store.add(record));
   },
 
   async updateValuationInArchive(id, clientAddress, items, totalValue) {
@@ -607,7 +680,13 @@ export const DB = {
       items: Array.isArray(items) ? items : [],
       total_value: Number(totalValue) || 0
     };
-    return reqToPromise(store.put(updated));
+    const putReq = store.put(updated);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return putReq.result;
   },
 
   async deleteFromValuationArchive(id) {
@@ -616,7 +695,7 @@ export const DB = {
     });
   },
 
-  // === PEŁNY EKSPORT / IMPORT DO KOPII ZAPASOWEJ ===
+  // === PEŁNY EKSPORT / IMPORT Z REWIZJAMI I CZYSZCZENIEM SESJI ===
   async exportFullSnapshot() {
     const db = await openDB();
     const readAll = (storeName) => reqToPromise(db.transaction(storeName, 'readonly').objectStore(storeName).getAll());
@@ -629,13 +708,22 @@ export const DB = {
       readAll('valuation_items'),
       readAll('valuation_archive')
     ]);
+
+    const cleanSettings = settings.filter(
+      (s) => !['syncthing_dir_handle', 'local_revision'].includes(s.key)
+    );
+
+    const prevRev = Number(await this.getRawSetting('local_revision', 0)) || 0;
+    const nextRev = prevRev + 1;
+
     return {
       app: 'Moje Biuro PWA',
-      schema_version: 2,
+      schema_version: 3,
+      revision: nextRev,
       exported_at: new Date().toISOString(),
       transactions,
       inventory,
-      settings,
+      settings: cleanSettings,
       visits,
       notes,
       valuation_items,
@@ -643,10 +731,25 @@ export const DB = {
     };
   },
 
-  async restoreFullSnapshot(snapshot) {
-    if (!snapshot || !Array.isArray(snapshot.transactions) || !Array.isArray(snapshot.inventory)) {
-      throw new Error('Plik kopii nie zawiera poprawnych tabel.');
+  async restoreFullSnapshot(snapshot, { force = false } = {}) {
+    const requiredStores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive'];
+    if (!snapshot || typeof snapshot !== 'object' || requiredStores.some((name) => !Array.isArray(snapshot[name]))) {
+      throw new Error('Plik bazy jest niekompletny lub zawiera nieprawidłowe tabele. Nie zmieniono lokalnych danych.');
     }
+
+    const localRev = Number(await this.getRawSetting('local_revision', 0)) || 0;
+    const fileRev = Number(snapshot.revision) || 0;
+
+    if (!force && fileRev > 0 && localRev > fileRev) {
+      const err = new Error(
+        `Lokalny stan w przeglądarce ma wyższą rewizję (#${localRev}) niż plik (#${fileRev}) — ` +
+        `np. z powodu niezapisanej poprzedniej sesji lub niezsynchronizowanego pliku.`
+      );
+      err.code = 'OLDER_REVISION';
+      throw err;
+    }
+
+    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
     const db = await openDB();
     const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive'];
     const tx = db.transaction(stores, 'readwrite');
@@ -657,10 +760,41 @@ export const DB = {
       const rows = snapshot[sName];
       if (Array.isArray(rows)) {
         for (const row of rows) {
+          if (sName === 'settings' && ['syncthing_dir_handle', 'local_revision'].includes(row.key)) continue;
           store.put(row);
         }
       }
     }
+
+    const settingsStore = tx.objectStore('settings');
+    if (dirHandle) {
+      settingsStore.put({ key: 'syncthing_dir_handle', value: dirHandle });
+    }
+    settingsStore.put({ key: 'local_revision', value: Math.max(localRev, fileRev) });
+
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+
+  async clearWorkingData() {
+    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
+    const localRev = await this.getRawSetting('local_revision', 0);
+
+    const db = await openDB();
+    const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive'];
+    const tx = db.transaction(stores, 'readwrite');
+
+    for (const sName of stores) {
+      tx.objectStore(sName).clear();
+    }
+
+    const settingsStore = tx.objectStore('settings');
+    if (dirHandle) {
+      settingsStore.put({ key: 'syncthing_dir_handle', value: dirHandle });
+    }
+    settingsStore.put({ key: 'local_revision', value: localRev });
 
     return new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();

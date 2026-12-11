@@ -1,7 +1,11 @@
 // Szyfrowanie kopii zapasowej w przeglądarce (PBKDF2-SHA256 + AES-GCM)
 // Bez zewnętrznych bibliotek - natywne Web Crypto API
 
-const PBKDF2_ITERATIONS = 150000;
+const DEFAULT_PBKDF2_ITERATIONS = 600000;
+const LEGACY_PBKDF2_ITERATIONS = 150000;
+const MAX_BACKUP_TEXT_LENGTH = 100 * 1024 * 1024;
+const MIN_PBKDF2_ITERATIONS = 100000;
+const MAX_PBKDF2_ITERATIONS = 1000000;
 
 function bufToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -21,7 +25,7 @@ function base64ToBuf(base64) {
   return bytes.buffer;
 }
 
-async function deriveAesKey(password, salt) {
+async function deriveAesKey(password, salt, iterations) {
   const enc = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -34,8 +38,8 @@ async function deriveAesKey(password, salt) {
   return crypto.subtle.deriveKey(
     {
       name: 'PBKDF2',
-      salt: salt,
-      iterations: PBKDF2_ITERATIONS,
+      salt,
+      iterations,
       hash: 'SHA-256'
     },
     keyMaterial,
@@ -51,19 +55,21 @@ export async function encryptBackupObject(dataObj, password) {
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveAesKey(password, salt);
+  const iterations = DEFAULT_PBKDF2_ITERATIONS;
+  const key = await deriveAesKey(password, salt, iterations);
 
   const enc = new TextEncoder();
   const plaintext = enc.encode(JSON.stringify(dataObj));
 
   const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: iv },
+    { name: 'AES-GCM', iv },
     key,
     plaintext
   );
 
   return JSON.stringify({
     format: 'moje-biuro-pwa-enc-v1',
+    iterations,
     created_at: new Date().toISOString(),
     salt: bufToBase64(salt),
     iv: bufToBase64(iv),
@@ -75,32 +81,49 @@ export async function decryptBackupFileText(fileText, password) {
   if (!password || password.length < 1) {
     throw new Error('Podaj hasło do odszyfrowania pliku.');
   }
+  if (typeof fileText !== 'string' || fileText.length > MAX_BACKUP_TEXT_LENGTH) {
+    throw new Error('Plik kopii jest zbyt duży lub ma nieprawidłowy format.');
+  }
   let parsed;
   try {
     parsed = JSON.parse(fileText);
   } catch {
-    throw new Error('Nieprawidłowy format pliku kopii zapasowej.');
+    throw new Error('Nieprawidłowy format pliku bazy danych.');
   }
 
   if (parsed.format !== 'moje-biuro-pwa-enc-v1' || !parsed.salt || !parsed.iv || !parsed.data) {
-    throw new Error('Nieobsługiwany nagłówek pliku kopii.');
+    throw new Error('Nieobsługiwany nagłówek pliku bazy.');
   }
 
-  const salt = new Uint8Array(base64ToBuf(parsed.salt));
-  const iv = new Uint8Array(base64ToBuf(parsed.iv));
-  const ciphertext = base64ToBuf(parsed.data);
+  const iterations = parsed.iterations == null ? LEGACY_PBKDF2_ITERATIONS : Number(parsed.iterations);
+  if (!Number.isSafeInteger(iterations) || iterations < MIN_PBKDF2_ITERATIONS || iterations > MAX_PBKDF2_ITERATIONS) {
+    throw new Error('Plik zawiera nieprawidłowe parametry szyfrowania.');
+  }
+  let salt;
+  let iv;
+  let ciphertext;
+  try {
+    salt = new Uint8Array(base64ToBuf(parsed.salt));
+    iv = new Uint8Array(base64ToBuf(parsed.iv));
+    ciphertext = base64ToBuf(parsed.data);
+  } catch {
+    throw new Error('Plik kopii zawiera nieprawidłowe dane binarne.');
+  }
+  if (salt.length !== 16 || iv.length !== 12 || ciphertext.byteLength < 16) {
+    throw new Error('Plik kopii jest uszkodzony lub ma nieprawidłowe parametry.');
+  }
 
-  const key = await deriveAesKey(password, salt);
+  const key = await deriveAesKey(password, salt, iterations);
 
   try {
     const decryptedBuf = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: iv },
+      { name: 'AES-GCM', iv },
       key,
       ciphertext
     );
     const dec = new TextDecoder();
     return JSON.parse(dec.decode(decryptedBuf));
   } catch {
-    throw new Error('Błędne hasło lub uszkodzony plik kopii!');
+    throw new Error('Błędne hasło lub uszkodzony plik bazy!');
   }
 }

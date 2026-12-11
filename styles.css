@@ -540,6 +540,25 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
   .dziennik-grid, .visits-layout { grid-template-columns: 1fr; }
 }
 
+
+/* Opisy wpisów: raporty zachowują kolumny i kolorowe oznaczenia, ale nie
+   wypychają tabeli poza ekran. PRE zachowuje odstępy raportu i zawija długie linie. */
+.entry-description {
+  min-width: 260px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.entry-description pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  max-width: 100%;
+  margin: 0;
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
 @media print {
   body * { visibility: hidden; }
   #print-area, #print-area * { visibility: visible; }
@@ -548,6 +567,7 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
     left: 0;
     top: 0;
     width: 100%;
+    box-sizing: border-box;
     padding: 10mm;
     background: #fff;
   }
