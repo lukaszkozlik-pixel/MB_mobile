@@ -740,33 +740,59 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
   position: fixed;
   inset: 0;
   z-index: 300;
-  background: rgba(10, 15, 20, .96);
+  background: rgba(5, 8, 12, .98);
   color: #fff;
-  padding: 12px;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
 }
 .photo-lightbox.open { display: flex; flex-direction: column; }
 .photo-lightbox-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 42px;
+  gap: 8px;
+  min-height: 44px;
+  flex: 0 0 auto;
 }
+.photo-lightbox-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
+.photo-lightbox-actions button { min-height: 36px; }
 .photo-lightbox-stage {
   flex: 1;
   min-height: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 5px;
+  overflow: hidden;
+}
+.photo-lightbox-image-viewport {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
 }
 .photo-lightbox-stage img {
-  max-width: calc(100% - 88px);
+  display: block;
+  max-width: 100%;
   max-height: 100%;
+  width: auto;
+  height: auto;
   object-fit: contain;
+  transform-origin: center center;
+  user-select: none;
+  -webkit-user-drag: none;
+  will-change: transform;
 }
-.photo-lightbox-stage button {
+.photo-lightbox-stage > button {
   flex: 0 0 auto;
+  z-index: 2;
   border: 1px solid rgba(255,255,255,.35);
   border-radius: 7px;
   padding: 10px;
@@ -774,6 +800,13 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
   color: #fff;
 }
 .photo-lightbox-stage button:disabled { opacity: .35; }
+@media (max-width: 600px) {
+  .photo-lightbox { padding: max(5px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom)) max(5px, env(safe-area-inset-left)); }
+  .photo-lightbox-top { align-items: flex-start; }
+  .photo-lightbox-actions { gap: 4px; }
+  .photo-lightbox-actions button { padding: 6px 8px; font-size: 12px; }
+  .photo-lightbox-stage > button { padding: 7px; }
+}
 [hidden] { display: none !important; }
 
 @media (min-width: 961px) {
@@ -783,7 +816,7 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
 .dziennik-grid > *, .visits-layout > *, .panel-card, .main-content { min-width: 0; }
 
 .journal-entries-panel, .visits-day-panel { touch-action: pan-y; }
-.photo-lightbox-stage { touch-action: pan-y; }
+
 
 
 /* Edytor wpisu dziennika: odstęp od paska formatowania */
@@ -794,19 +827,21 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
 .editor-color-control input[type="color"] { width: 30px; height: 28px; padding: 1px; border: 0; background: transparent; cursor: pointer; }
 @media (max-width: 600px) { .editor-toolbar { margin-bottom: 18px; gap: 7px; } .rich-editor { min-height: 180px; } }
 \n\n/* Wersja aplikacji i pomoc w ustawieniach */\n.app-footer { display:flex; justify-content:center; align-items:center; gap:8px; padding:10px 4px 2px; color:#7f8c8d; font-size:11px; }\n.settings-help { color:#65727c; font-size:12px; line-height:1.45; margin:0 0 4px; }\n.settings-divider { border:0; border-top:1px solid #e1e6ea; margin:6px 0; }\n#btn-toggle-journal-cal { align-self:stretch; }\n@media (min-width:961px) { .visits-layout > .panel-card:first-child .visit-cell { min-height:48px; } }\n@media (max-width:960px) {\n  #view-dziennik .cal-day { min-height:44px; }\n  #view-dziennik .cal-grid { gap:4px; }\n  .app-footer { padding-bottom:12px; }\n}\n
-/* Na telefonie stopka jest stale widoczna, a tresc ma miejsce, by nie chowac sie pod nia. */
+/* Stopka pozostaje w normalnym przepływie strony. Na telefonie można do niej
+   przewinąć bez nakładania jej na przyciski i treść ustawień. */
 @media (max-width: 960px) {
-  .main-content { padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px)); }
+  .main-content { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
   .app-footer {
-    position: fixed;
-    z-index: 60;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    min-height: 32px;
-    padding: 7px 8px calc(7px + env(safe-area-inset-bottom, 0px));
-    background: rgba(244, 246, 249, .98);
+    position: static;
+    min-height: 38px;
+    padding: 12px 8px calc(12px + env(safe-area-inset-bottom, 0px));
+    margin-top: 8px;
+    background: transparent;
     border-top: 1px solid #dfe4e8;
-    box-shadow: 0 -2px 8px rgba(0,0,0,.06);
+    box-shadow: none;
   }
 }
+.logout-dialog { max-width: 440px; }
+.logout-dialog p { line-height: 1.5; }
+.logout-dialog-actions { justify-content: flex-end; margin-top: 6px; }
+.logout-dialog-actions button { min-height: 42px; }

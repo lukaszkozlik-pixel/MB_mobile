@@ -45,7 +45,7 @@
         <summary style="cursor:pointer; font-weight:600;">Opcje awaryjne / Pierwsze uruchomienie</summary>
         <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
           <div>
-            <span>Wczytaj ręcznie zaszyfrowaną kopię PWA (nie plik migracyjny JSON):</span>
+            <span>Wczytaj ręcznie zaszyfrowaną kopię:</span>
             <input type="file" id="auth-manual-file" accept=".json,.enc" style="margin-top:4px; width:100%;" />
           </div>
           <button type="button" class="btn btn-primary btn-sm" id="btn-auth-new-db">
@@ -402,7 +402,7 @@
           </div>
         </div>
       </section>
-      <footer class="app-footer"><span id="app-version">Moje Biuro</span><span>•</span></footer>
+      <footer class="app-footer"><span id="app-version">Moje Biuro</span><span></span></footer>
     </main>
   </div>
 
@@ -616,12 +616,43 @@
   <div class="photo-lightbox" id="note-photo-lightbox" role="dialog" aria-modal="true" aria-label="Galeria zdjęć">
     <div class="photo-lightbox-top">
       <span id="note-photo-counter">1 / 1</span>
-      <button type="button" class="btn btn-neutral btn-sm" id="btn-close-note-lightbox">✕ Zamknij</button>
+      <div class="photo-lightbox-actions">
+        <button type="button" class="btn btn-neutral btn-sm" id="btn-photo-zoom-out" aria-label="Pomniejsz">−</button>
+        <button type="button" class="btn btn-neutral btn-sm" id="btn-photo-zoom-reset">Dopasuj</button>
+        <button type="button" class="btn btn-neutral btn-sm" id="btn-photo-zoom-in" aria-label="Powiększ">+</button>
+        <button type="button" class="btn btn-success btn-sm" id="btn-download-note-photo">⬇ Pobierz</button>
+        <button type="button" class="btn btn-neutral btn-sm" id="btn-close-note-lightbox">✕ Zamknij</button>
+      </div>
     </div>
     <div class="photo-lightbox-stage">
       <button type="button" id="note-photo-prev" aria-label="Poprzednie zdjęcie">❮</button>
-      <img id="note-photo-full" alt="Zdjęcie z notatki" />
+      <div class="photo-lightbox-image-viewport"><img id="note-photo-full" alt="Zdjęcie z notatki" /></div>
       <button type="button" id="note-photo-next" aria-label="Następne zdjęcie">❯</button>
+    </div>
+  </div>
+
+
+  <!-- Potwierdzenie wylogowania — własne okno działa również w zainstalowanej PWA na Androidzie. -->
+  <div class="modal-backdrop" id="logout-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="logout-confirm-title">
+    <div class="modal-card logout-dialog">
+      <h3 id="logout-confirm-title">🔒 Wylogować i zapisać bazę?</h3>
+      <p>Najpierw zostanie utworzona zaszyfrowana kopia bazy. Następnie lokalne dane w tej przeglądarce zostaną wyczyszczone.</p>
+      <div class="row-gap logout-dialog-actions">
+        <button type="button" class="btn btn-neutral" id="btn-cancel-logout">Anuluj</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-logout">Tak, zapisz i wyloguj</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="logout-password-modal" role="dialog" aria-modal="true" aria-labelledby="logout-password-title">
+    <div class="modal-card logout-dialog">
+      <h3 id="logout-password-title">Hasło do kopii zapasowej</h3>
+      <p>Podaj hasło, którym zostanie zaszyfrowana baza.</p>
+      <input type="password" id="logout-password-input" autocomplete="current-password" placeholder="Wpisz hasło…" />
+      <div class="row-gap logout-dialog-actions">
+        <button type="button" class="btn btn-neutral" id="btn-cancel-logout-password">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-submit-logout-password">Kontynuuj</button>
+      </div>
     </div>
   </div>
 

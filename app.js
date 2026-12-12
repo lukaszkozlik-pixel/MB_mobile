@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.0.0';
+const APP_VERSION = '4.0.4';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -1318,9 +1318,9 @@ async function loadWyceny() {
   const netProfit = grossMargin - tax - health;
 
   document.getElementById('wycena-sum-brutto').textContent = `WARTOŚĆ OFERTY (BRUTTO): ${totalSale.toFixed(2)} zł`;
-  document.getElementById('wycena-sum-tax').textContent = `PODATEK (${taxPct}% od zarobku): ${tax.toFixed(2)} zł`;
-  document.getElementById('wycena-sum-health').textContent = `SKŁADKA ZDROWOTNA (${healthPct}% od zarobku): ${health.toFixed(2)} zł`;
-  document.getElementById('wycena-sum-net').textContent = `ZYSK NA CZYSTO: ${netProfit.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-tax').textContent = `PODATEK (${taxPct}%): ${tax.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-health').textContent = `SKŁADKA ZDROWOTNA (${healthPct}%): ${health.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-net').textContent = `ZYSK: ${netProfit.toFixed(2)} zł`;
 }
 
 async function refreshWycenaArchive() {
@@ -1647,6 +1647,30 @@ document.getElementById('btn-save-note').addEventListener('click', async () => {
   await loadNotes();
 });
 
+let notePhotoZoom = 1;
+let notePhotoPanX = 0;
+let notePhotoPanY = 0;
+const notePhotoPointers = new Map();
+let notePhotoPinchStartDistance = 0;
+let notePhotoPinchStartZoom = 1;
+let notePhotoLastPointer = null;
+let notePhotoSwipeStart = null;
+
+function resetNotePhotoZoom() {
+  notePhotoZoom = 1;
+  notePhotoPanX = 0;
+  notePhotoPanY = 0;
+  applyNotePhotoTransform();
+}
+function applyNotePhotoTransform() {
+  const img = document.getElementById('note-photo-full');
+  if (img) img.style.transform = `translate(${notePhotoPanX}px, ${notePhotoPanY}px) scale(${notePhotoZoom})`;
+}
+function setNotePhotoZoom(value) {
+  notePhotoZoom = Math.max(1, Math.min(5, value));
+  if (notePhotoZoom === 1) { notePhotoPanX = 0; notePhotoPanY = 0; }
+  applyNotePhotoTransform();
+}
 function openNoteLightbox(photos, index = 0) {
   noteLightboxPhotos = photos.map(normalizeNotePhoto).filter(Boolean);
   if (!noteLightboxPhotos.length) return;
@@ -1656,7 +1680,11 @@ function openNoteLightbox(photos, index = 0) {
 }
 function renderNoteLightbox() {
   const photo = noteLightboxPhotos[noteLightboxIndex];
-  document.getElementById('note-photo-full').src = photo.dataUrl;
+  const img = document.getElementById('note-photo-full');
+  img.src = photo.dataUrl;
+  img.alt = photo.name || 'Zdjęcie z notatki';
+  img.style.transform = '';
+  resetNotePhotoZoom();
   document.getElementById('note-photo-counter').textContent = `${noteLightboxIndex + 1} / ${noteLightboxPhotos.length}`;
   document.getElementById('note-photo-prev').disabled = noteLightboxPhotos.length < 2;
   document.getElementById('note-photo-next').disabled = noteLightboxPhotos.length < 2;
@@ -1664,25 +1692,84 @@ function renderNoteLightbox() {
 function moveNoteLightbox(delta) {
   if (!noteLightboxPhotos.length) return;
   noteLightboxIndex = (noteLightboxIndex + delta + noteLightboxPhotos.length) % noteLightboxPhotos.length;
+  notePhotoPointers.clear();
   renderNoteLightbox();
 }
-document.getElementById('btn-close-note-lightbox').addEventListener('click', () => document.getElementById('note-photo-lightbox').classList.remove('open'));
-let noteLightboxTouchX = 0;
-document.querySelector('.photo-lightbox-stage').addEventListener('touchstart', (event) => {
-  if (event.touches.length === 1) noteLightboxTouchX = event.touches[0].clientX;
-}, { passive: true });
-document.querySelector('.photo-lightbox-stage').addEventListener('touchend', (event) => {
-  if (!event.changedTouches.length) return;
-  const dx = event.changedTouches[0].clientX - noteLightboxTouchX;
-  if (Math.abs(dx) > 45) moveNoteLightbox(dx < 0 ? 1 : -1);
-}, { passive: true });
+function downloadCurrentNotePhoto() {
+  const photo = noteLightboxPhotos[noteLightboxIndex];
+  if (!photo || !photo.dataUrl) return;
+  const link = document.createElement('a');
+  const mime = (photo.dataUrl.match(/^data:([^;,]+)/i) || [])[1] || photo.type || 'image/jpeg';
+  const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif' })[mime.toLowerCase()] || 'img';
+  const safeName = (photo.name || `zdjecie-${noteLightboxIndex + 1}`).replace(/[\\/:*?"<>|]+/g, '_');
+  link.href = photo.dataUrl;
+  link.download = safeName.includes('.') ? safeName : `${safeName}.${extension}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+function closeNoteLightbox() {
+  document.getElementById('note-photo-lightbox').classList.remove('open');
+  notePhotoPointers.clear();
+}
+document.getElementById('btn-close-note-lightbox').addEventListener('click', closeNoteLightbox);
+document.getElementById('btn-download-note-photo').addEventListener('click', downloadCurrentNotePhoto);
+document.getElementById('btn-photo-zoom-in').addEventListener('click', () => setNotePhotoZoom(notePhotoZoom + 0.5));
+document.getElementById('btn-photo-zoom-out').addEventListener('click', () => setNotePhotoZoom(notePhotoZoom - 0.5));
+document.getElementById('btn-photo-zoom-reset').addEventListener('click', resetNotePhotoZoom);
+const notePhotoViewport = document.querySelector('.photo-lightbox-image-viewport');
+notePhotoViewport.addEventListener('pointerdown', (event) => {
+  notePhotoViewport.setPointerCapture(event.pointerId);
+  notePhotoPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (notePhotoPointers.size === 1) {
+    notePhotoLastPointer = { x: event.clientX, y: event.clientY };
+    notePhotoSwipeStart = { x: event.clientX, y: event.clientY };
+  } else if (notePhotoPointers.size === 2) {
+    const pts = [...notePhotoPointers.values()];
+    notePhotoPinchStartDistance = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    notePhotoPinchStartZoom = notePhotoZoom;
+  }
+});
+notePhotoViewport.addEventListener('pointermove', (event) => {
+  if (!notePhotoPointers.has(event.pointerId)) return;
+  const previous = notePhotoPointers.get(event.pointerId);
+  notePhotoPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (notePhotoPointers.size >= 2 && notePhotoPinchStartDistance > 0) {
+    const pts = [...notePhotoPointers.values()];
+    const distance = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    setNotePhotoZoom(notePhotoPinchStartZoom * distance / notePhotoPinchStartDistance);
+  } else if (notePhotoPointers.size === 1 && notePhotoZoom > 1 && notePhotoLastPointer) {
+    notePhotoPanX += event.clientX - previous.x;
+    notePhotoPanY += event.clientY - previous.y;
+    applyNotePhotoTransform();
+  }
+  notePhotoLastPointer = { x: event.clientX, y: event.clientY };
+});
+function finishNotePhotoPointer(event) {
+  const start = notePhotoSwipeStart;
+  notePhotoPointers.delete(event.pointerId);
+  if (notePhotoPointers.size < 2) notePhotoPinchStartDistance = 0;
+  if (notePhotoPointers.size === 0) {
+    if (notePhotoZoom === 1 && start) {
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.2) moveNoteLightbox(dx < 0 ? 1 : -1);
+    }
+    notePhotoSwipeStart = null;
+    notePhotoLastPointer = null;
+  }
+}
+notePhotoViewport.addEventListener('pointerup', finishNotePhotoPointer);
+notePhotoViewport.addEventListener('pointercancel', finishNotePhotoPointer);
 document.getElementById('note-photo-prev').addEventListener('click', () => moveNoteLightbox(-1));
 document.getElementById('note-photo-next').addEventListener('click', () => moveNoteLightbox(1));
 document.addEventListener('keydown', (event) => {
   if (!document.getElementById('note-photo-lightbox').classList.contains('open')) return;
-  if (event.key === 'Escape') document.getElementById('note-photo-lightbox').classList.remove('open');
-  if (event.key === 'ArrowLeft') moveNoteLightbox(-1);
-  if (event.key === 'ArrowRight') moveNoteLightbox(1);
+  if (event.key === 'Escape') closeNoteLightbox();
+  if (event.key === 'ArrowLeft' && notePhotoZoom === 1) moveNoteLightbox(-1);
+  if (event.key === 'ArrowRight' && notePhotoZoom === 1) moveNoteLightbox(1);
+  if (event.key === '+' || event.key === '=') setNotePhotoZoom(notePhotoZoom + 0.5);
+  if (event.key === '-') setNotePhotoZoom(notePhotoZoom - 0.5);
 });
 
 async function loadNotes() {
@@ -1899,10 +1986,10 @@ async function writeEncryptedDatabaseToDisk(password, customFilename = null) {
   return 'download';
 }
 
-document.getElementById('btn-logout-save').addEventListener('click', async () => {
-  const pass = sessionPassword || prompt('Podaj hasło do zaszyfrowania bazy przed wylogowaniem:');
-  if (!pass) return;
-
+async function performLogoutAndSave(pass) {
+  const confirmButton = document.getElementById('btn-confirm-logout');
+  confirmButton.disabled = true;
+  confirmButton.textContent = 'Zapisuję kopię…';
   try {
     const mode = await writeEncryptedDatabaseToDisk(pass);
     await DB.clearWorkingData();
@@ -1913,6 +2000,8 @@ document.getElementById('btn-logout-save').addEventListener('click', async () =>
     document.getElementById('remanent-table-body').innerHTML = '';
     document.getElementById('wycena-table-body').innerHTML = '';
 
+    document.getElementById('logout-confirm-modal').classList.remove('open');
+    document.getElementById('logout-password-modal').classList.remove('open');
     await updateAuthFolderUI();
     document.getElementById('auth-modal').classList.add('open');
 
@@ -1923,7 +2012,38 @@ document.getElementById('btn-logout-save').addEventListener('click', async () =>
     }
   } catch (err) {
     alert('Błąd podczas zapisu i wylogowania: ' + err.message);
+  } finally {
+    confirmButton.disabled = false;
+    confirmButton.textContent = 'Tak, zapisz i wyloguj';
   }
+}
+
+document.getElementById('btn-logout-save').addEventListener('click', () => {
+  document.getElementById('logout-confirm-modal').classList.add('open');
+});
+document.getElementById('btn-cancel-logout').addEventListener('click', () => {
+  document.getElementById('logout-confirm-modal').classList.remove('open');
+});
+document.getElementById('btn-confirm-logout').addEventListener('click', () => {
+  if (sessionPassword) {
+    performLogoutAndSave(sessionPassword);
+    return;
+  }
+  document.getElementById('logout-confirm-modal').classList.remove('open');
+  document.getElementById('logout-password-input').value = '';
+  document.getElementById('logout-password-modal').classList.add('open');
+  document.getElementById('logout-password-input').focus();
+});
+document.getElementById('btn-cancel-logout-password').addEventListener('click', () => {
+  document.getElementById('logout-password-modal').classList.remove('open');
+});
+document.getElementById('btn-submit-logout-password').addEventListener('click', () => {
+  const pass = document.getElementById('logout-password-input').value;
+  if (!pass) { alert('Wpisz hasło do zaszyfrowania bazy.'); return; }
+  performLogoutAndSave(pass);
+});
+document.getElementById('logout-password-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') document.getElementById('btn-submit-logout-password').click();
 });
 
 document.getElementById('btn-connect-syncthing').addEventListener('click', async () => {
@@ -2133,7 +2253,7 @@ document.getElementById('btn-save-settings').addEventListener('click', async () 
 
 
 // Informacje o wersji i aktualizacja aplikacji
-document.getElementById('app-version').textContent = `Moje Biuro PWA v${APP_VERSION}`;
+document.getElementById('app-version').textContent = `Moje Biuro v${APP_VERSION}`;
 document.getElementById('btn-check-update').addEventListener('click', async () => {
   const btn = document.getElementById('btn-check-update');
   btn.disabled = true; btn.textContent = 'Sprawdzam…';
@@ -2270,12 +2390,8 @@ function attachDaySwipe(element, getDate, setDate) {
     setDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
   }, { passive: true });
 }
-attachDaySwipe(document.querySelector('#view-dziennik .journal-entries-panel'), () => selectedDate, (date) => {
-  selectedDate = date;
-  const [y, m] = date.split('-').map(Number); viewYear = y; viewMonth = m - 1;
-  document.getElementById('dziennik-search').value = '';
-  refreshDziennik();
-});
+// Gesty zmiany dnia są wyłączone w Dzienniku, aby przewijanie długich zdarzeń
+// nie powodowało przypadkowego przełączania daty. W Kalendarzu pozostają aktywne.
 attachDaySwipe(document.querySelector('#view-wizyty .visits-day-panel'), () => visitSelectedDate, (date) => {
   visitSelectedDate = date;
   const [y, m] = date.split('-').map(Number); visitYear = y; visitMonth = m - 1;
