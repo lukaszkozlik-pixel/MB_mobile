@@ -572,3 +572,225 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
     background: #fff;
   }
 }
+
+
+/* Usprawnienia mobilne — nawigacja stale widoczna, przewijana jest tylko treść. */
+@media (max-width: 960px) {
+  html, body {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    overflow: hidden;
+  }
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    width: 100%;
+    min-height: 58px;
+    height: auto;
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    box-shadow: 0 2px 8px rgba(0,0,0,.16);
+  }
+  .sidebar::-webkit-scrollbar { display: none; }
+  .sidebar-title, .sidebar-spacer { display: none; }
+  .menu-btn {
+    flex: 0 0 auto;
+    min-height: 58px;
+    padding: 8px 11px;
+    border-left: 0;
+    border-bottom: 3px solid transparent;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .menu-btn.active {
+    border-left: 0;
+    border-bottom-color: #fff;
+  }
+  .main-content {
+    width: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px;
+  }
+  .view-section { height: auto; min-height: 100%; }
+  .dziennik-grid, .visits-layout {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    gap: 12px;
+  }
+  .dziennik-grid > .panel-card,
+  .visits-layout > .panel-card {
+    width: 100%;
+    min-width: 0;
+  }
+  .dziennik-grid .journal-summary-panel { order: 3; }
+  .dziennik-grid .journal-entries-panel { order: 2; }
+  .dziennik-grid > .panel-card:first-child { order: 1; }
+  .journal-summary-panel .table-wrap { max-height: 260px !important; }
+  .summary-cards, .summary-box {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .summary-box {
+    width: 100%;
+    gap: 12px;
+    padding: 10px;
+  }
+  .row-gap { min-width: 0; }
+  .row-gap > * { max-width: 100%; }
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 8px;
+  }
+  .form-grid > * { min-width: 0; }
+  .form-grid input, .form-grid select, .form-grid textarea {
+    width: 100%;
+    min-width: 0;
+  }
+  .modal-backdrop { padding: 8px; align-items: flex-start; }
+  .modal-card {
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    width: 100%;
+    padding: 14px;
+  }
+  .editor-toolbar, .row-gap { flex-wrap: wrap; }
+  .table-wrap { max-width: 100%; }
+  .note-gallery { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .menu-btn {
+    min-height: 54px;
+    padding: 7px 9px;
+    font-size: 11px;
+  }
+  .sidebar { min-height: 54px; }
+  .main-content { padding: 8px; }
+  .panel-card { padding: 10px; gap: 10px; }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .form-grid label { margin-top: 3px; }
+  .summary-cards { align-items: stretch; }
+  .summary-box > div { flex: 1 1 130px; min-width: 0; }
+  .yearly-total-banner { overflow-wrap: anywhere; }
+  .cal-day { min-height: 34px; padding: 4px 1px; }
+}
+
+/* Galeria notatek — miniatury nie zmieniają zapisanych plików źródłowych. */
+.note-photo-controls { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.note-photo-controls small { color: #687783; font-size: 11px; line-height: 1.4; }
+.note-photo-grid, .note-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(82px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.note-photo-thumb, .note-gallery-item {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 1;
+  border: 1px solid #d5dce2;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #f3f5f7;
+}
+.note-photo-thumb img, .note-gallery-item img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.note-photo-thumb button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  border: 0;
+  border-radius: 50%;
+  width: 25px;
+  height: 25px;
+  background: rgba(30, 40, 50, .82);
+  color: white;
+  font-size: 14px;
+}
+.note-gallery { margin: 8px 0 10px; }
+.note-gallery-item { padding: 0; cursor: zoom-in; }
+.photo-lightbox {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: rgba(10, 15, 20, .96);
+  color: #fff;
+  padding: 12px;
+}
+.photo-lightbox.open { display: flex; flex-direction: column; }
+.photo-lightbox-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+}
+.photo-lightbox-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.photo-lightbox-stage img {
+  max-width: calc(100% - 88px);
+  max-height: 100%;
+  object-fit: contain;
+}
+.photo-lightbox-stage button {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255,255,255,.35);
+  border-radius: 7px;
+  padding: 10px;
+  background: rgba(255,255,255,.12);
+  color: #fff;
+}
+.photo-lightbox-stage button:disabled { opacity: .35; }
+[hidden] { display: none !important; }
+
+@media (min-width: 961px) {
+  .dziennik-grid > .journal-summary-panel { grid-column: 1 / -1; }
+  .dziennik-grid { grid-template-rows: auto auto; }
+}
+.dziennik-grid > *, .visits-layout > *, .panel-card, .main-content { min-width: 0; }
+
+.journal-entries-panel, .visits-day-panel { touch-action: pan-y; }
+.photo-lightbox-stage { touch-action: pan-y; }
+
+
+/* Edytor wpisu dziennika: odstęp od paska formatowania */
+.editor-toolbar { margin-bottom: 14px; border-radius: 4px; }
+.rich-editor { border-top: 1px solid #ced4da; border-radius: 4px; scroll-margin-top: 16px; }
+.editor-color-separator { width: 1px; min-height: 26px; background: #b8c0c8; margin: 0 4px; }
+.editor-color-control { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border: 1px solid #ced4da; border-radius: 4px; background: #fff; font-size: 12px; font-weight: 700; }
+.editor-color-control input[type="color"] { width: 30px; height: 28px; padding: 1px; border: 0; background: transparent; cursor: pointer; }
+@media (max-width: 600px) { .editor-toolbar { margin-bottom: 18px; gap: 7px; } .rich-editor { min-height: 180px; } }
+\n\n/* Wersja aplikacji i pomoc w ustawieniach */\n.app-footer { display:flex; justify-content:center; align-items:center; gap:8px; padding:10px 4px 2px; color:#7f8c8d; font-size:11px; }\n.settings-help { color:#65727c; font-size:12px; line-height:1.45; margin:0 0 4px; }\n.settings-divider { border:0; border-top:1px solid #e1e6ea; margin:6px 0; }\n#btn-toggle-journal-cal { align-self:stretch; }\n@media (min-width:961px) { .visits-layout > .panel-card:first-child .visit-cell { min-height:48px; } }\n@media (max-width:960px) {\n  #view-dziennik .cal-day { min-height:44px; }\n  #view-dziennik .cal-grid { gap:4px; }\n  .app-footer { padding-bottom:12px; }\n}\n

@@ -1,9 +1,19 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
+const APP_VERSION = '4.0.0';
+let swRegistration = null;
+let swReloadPending = false;
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(console.error);
+  window.addEventListener('load', async () => {
+    try {
+      swRegistration = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      swRegistration.update().catch(() => {});
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // Nowy worker przejął stronę: przeładuj ją, aby załadować nowe pliki aplikacji.
+        window.location.reload();
+      });
+    } catch (err) { console.error('Nie udało się zarejestrować Service Workera:', err); }
   });
 }
 
@@ -94,11 +104,12 @@ const SYNC_DB_PREV_FILENAME = 'moje_biuro_db_prev.enc.json';
 let selectedDate = todayISO();
 let viewYear = new Date().getFullYear();
 let viewMonth = new Date().getMonth();
+let journalFullMonth = window.matchMedia('(min-width: 961px)').matches;
 
 let visitSelectedDate = todayISO();
 let visitYear = new Date().getFullYear();
 let visitMonth = new Date().getMonth();
-let visitFullMonth = false;
+let visitFullMonth = window.matchMedia('(min-width: 961px)').matches;
 let expandedVisitId = null;
 let highlightedVisitId = null;
 
@@ -143,85 +154,82 @@ const MONTH_NAMES = [
 async function renderCalendar() {
   const grid = document.getElementById('cal-grid');
   const label = document.getElementById('cal-month-label');
-  const ymStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
-  label.textContent = ymStr;
-
-  const eventsByDate = await DB.getEventTypesByDate(String(viewYear));
+  const toggle = document.getElementById('btn-toggle-journal-cal');
+  const selected = new Date(`${selectedDate}T12:00:00`);
+  const start = new Date(selected);
+  const dow = (start.getDay() + 6) % 7;
+  start.setDate(start.getDate() - dow);
+  const eventsByYear = {};
+  const getEvents = async (year) => {
+    if (!eventsByYear[year]) eventsByYear[year] = await DB.getEventTypesByDate(String(year));
+    return eventsByYear[year];
+  };
   grid.innerHTML = '';
-
   for (const wd of WEEKDAYS) {
     const el = document.createElement('div');
     el.className = 'cal-weekday';
     el.textContent = wd;
     grid.appendChild(el);
   }
-
-  const firstDay = new Date(viewYear, viewMonth, 1);
-  const startOffset = (firstDay.getDay() + 6) % 7;
-  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
-  const todayStr = todayISO();
-  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
-
-  for (let cell = 0; cell < totalCells; cell++) {
+  const dates = [];
+  if (journalFullMonth) {
+    const first = new Date(viewYear, viewMonth, 1);
+    const offset = (first.getDay() + 6) % 7;
+    const days = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const total = Math.ceil((offset + days) / 7) * 7;
+    for (let i = 0; i < total; i++) {
+      const d = new Date(viewYear, viewMonth, 1 - offset + i);
+      dates.push({ date: d, outside: d.getMonth() !== viewMonth });
+    }
+    label.textContent = `${MONTH_NAMES[viewMonth]} ${viewYear}`;
+  } else {
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      dates.push({ date: d, outside: false });
+    }
+    const first = dates[0].date;
+    const last = dates[13].date;
+    const fmt = d => `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}`;
+    label.textContent = `${fmt(first)} – ${fmt(last)} ${last.getFullYear()}`;
+  }
+  if (toggle) toggle.textContent = journalFullMonth ? '▲ Pokaż 2 tygodnie' : '▼ Pokaż cały miesiąc';
+  for (const item of dates) {
+    const d = item.date;
+    const dateStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cal-day';
-
-    let cellDateStr = '';
-    let dayNum = 0;
-
-    if (cell < startOffset) {
-      dayNum = prevMonthDays - startOffset + cell + 1;
-      btn.classList.add('other-month');
-      const prevM = viewMonth === 0 ? 12 : viewMonth;
-      const prevY = viewMonth === 0 ? viewYear - 1 : viewYear;
-      cellDateStr = `${prevY}-${String(prevM).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-    } else if (cell >= startOffset + daysInMonth) {
-      dayNum = cell - (startOffset + daysInMonth) + 1;
-      btn.classList.add('other-month');
-      const nextM = viewMonth === 11 ? 1 : viewMonth + 1;
-      const nextY = viewMonth === 11 ? viewYear + 1 : viewYear;
-      cellDateStr = `${nextY}-${String(nextM).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-    } else {
-      dayNum = cell - startOffset + 1;
-      cellDateStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
-    }
-
-    if (cellDateStr === todayStr) btn.classList.add('today');
-    if (cellDateStr === selectedDate) btn.classList.add('selected');
-
-    const numSpan = document.createElement('span');
-    numSpan.textContent = dayNum;
-    btn.appendChild(numSpan);
-
-    const dotsDiv = document.createElement('div');
-    dotsDiv.className = 'cal-dots';
-    const types = eventsByDate[cellDateStr];
+    if (item.outside) btn.classList.add('other-month');
+    if (dateStr === todayISO()) btn.classList.add('today');
+    if (dateStr === selectedDate) btn.classList.add('selected');
+    const num = document.createElement('span');
+    num.textContent = d.getDate();
+    btn.appendChild(num);
+    const dots = document.createElement('div');
+    dots.className = 'cal-dots';
+    const events = await getEvents(d.getFullYear());
+    const types = events[dateStr];
     if (types) {
       for (const t of ['przychod', 'koszt', 'zus', 'inne']) {
         if (types.has(t)) {
-          const d = document.createElement('span');
-          d.className = `dot dot-${t}`;
-          dotsDiv.appendChild(d);
+          const dot = document.createElement('span');
+          dot.className = `dot dot-${t}`;
+          dots.appendChild(dot);
         }
       }
     }
-    btn.appendChild(dotsDiv);
-
+    btn.appendChild(dots);
     btn.addEventListener('click', () => {
-      selectedDate = cellDateStr;
-      const [y, m] = cellDateStr.split('-').map(Number);
-      viewYear = y;
-      viewMonth = m - 1;
+      selectedDate = dateStr;
+      viewYear = d.getFullYear();
+      viewMonth = d.getMonth();
       document.getElementById('dziennik-search').value = '';
       refreshDziennik();
     });
-
     grid.appendChild(btn);
   }
 }
-
 async function refreshYearlyReport() {
   const year = document.getElementById('dziennik-year-select').value;
   const rows = await DB.getYearlyReport(year);
@@ -295,6 +303,8 @@ async function loadEntriesTable() {
 }
 
 async function refreshDziennik() {
+  const todayButton = document.getElementById('btn-today');
+  if (todayButton) todayButton.hidden = selectedDate === todayISO();
   await renderCalendar();
   await loadEntriesTable();
   await refreshYearlyReport();
@@ -453,41 +463,83 @@ function openEntryModal(row = null) {
   document.getElementById('entry-revenue').value = row ? row.revenue : 0;
   document.getElementById('entry-cost').value = row ? row.cost : 0;
   entryEditor.innerHTML = row ? sanitizeRichHtml(row.description_html) : '';
+  savedEditorRange = null;
   entryModal.classList.add('open');
   document.getElementById('entry-address').focus();
 }
 
+let savedEditorRange = null;
+
+function saveEditorSelection() {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return;
+  const range = selection.getRangeAt(0);
+  if (entryEditor.contains(range.commonAncestorContainer)) savedEditorRange = range.cloneRange();
+}
+
+function restoreEditorSelection() {
+  if (!savedEditorRange) return false;
+  const selection = window.getSelection();
+  if (!selection) return false;
+  entryEditor.focus();
+  selection.removeAllRanges();
+  selection.addRange(savedEditorRange);
+  return true;
+}
+
+function applyEditorColors(fg, bg) {
+  if (!restoreEditorSelection()) return;
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return;
+  const range = selection.getRangeAt(0);
+  if (!entryEditor.contains(range.commonAncestorContainer)) return;
+  const span = document.createElement('span');
+  span.style.color = fg;
+  span.style.backgroundColor = bg;
+  if (!range.collapsed) {
+    span.appendChild(range.extractContents());
+    range.insertNode(span);
+    range.setStartAfter(span);
+    range.collapse(true);
+  } else {
+    span.innerHTML = '&nbsp;';
+    range.insertNode(span);
+    range.setStartAfter(span);
+    range.collapse(true);
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+  savedEditorRange = range.cloneRange();
+  entryEditor.focus();
+}
+
+entryEditor.addEventListener('mouseup', saveEditorSelection);
+entryEditor.addEventListener('keyup', saveEditorSelection);
+entryEditor.addEventListener('touchend', () => setTimeout(saveEditorSelection, 0), { passive: true });
+document.addEventListener('selectionchange', saveEditorSelection);
+
 document.querySelectorAll('.editor-toolbar [data-cmd]').forEach((btn) => {
+  btn.addEventListener('mousedown', (event) => event.preventDefault());
   btn.addEventListener('click', () => {
-    entryEditor.focus();
+    restoreEditorSelection();
     document.execCommand(btn.dataset.cmd, false, null);
+    saveEditorSelection();
   });
 });
 
 document.querySelectorAll('.preset-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const fg = btn.dataset.fg;
-    const bg = btn.dataset.bg;
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    const range = sel.getRangeAt(0);
-    if (!entryEditor.contains(range.commonAncestorContainer)) return;
+  btn.addEventListener('mousedown', (event) => event.preventDefault());
+  btn.addEventListener('click', () => applyEditorColors(btn.dataset.fg, btn.dataset.bg));
+});
 
-    const span = document.createElement('span');
-    span.style.color = fg;
-    span.style.backgroundColor = bg;
-
-    if (!range.collapsed) {
-      const frag = range.extractContents();
-      span.appendChild(frag);
-      range.insertNode(span);
-      sel.removeAllRanges();
-    } else {
-      span.innerHTML = '&nbsp;';
-      range.insertNode(span);
-    }
-    entryEditor.focus();
-  });
+['entry-bg-color', 'entry-fg-color'].forEach((id) => {
+  const control = document.getElementById(id);
+  control.addEventListener('pointerdown', saveEditorSelection);
+  control.addEventListener('focus', saveEditorSelection);
+});
+document.getElementById('btn-apply-custom-colors').addEventListener('mousedown', (event) => event.preventDefault());
+document.getElementById('btn-apply-custom-colors').addEventListener('click', () => {
+  applyEditorColors(document.getElementById('entry-fg-color').value, document.getElementById('entry-bg-color').value);
 });
 
 document.getElementById('btn-add-entry').addEventListener('click', () => openEntryModal(null));
@@ -537,6 +589,8 @@ async function renderVisitCalendar(allVisits) {
   const grid = document.getElementById('vcal-grid');
   const label = document.getElementById('vcal-month-label');
   label.textContent = `${MONTH_NAMES[visitMonth]} ${visitYear}`;
+  const visitToggle = document.getElementById('btn-toggle-vcal');
+  if (visitToggle) visitToggle.textContent = visitFullMonth ? '▲ Zwiń do 2 tygodni' : '▼ Rozwiń pełny miesiąc';
   grid.innerHTML = '';
 
   for (const wd of WEEKDAYS) {
@@ -690,6 +744,8 @@ async function refreshWizyty() {
   await renderVisitCalendar(allVisits);
 
   document.getElementById('visit-selected-day-title').textContent = visitSelectedDate;
+  const visitTodayButton = document.getElementById('btn-visit-today');
+  if (visitTodayButton) visitTodayButton.hidden = visitSelectedDate === todayISO();
   const dayVisits = allVisits.filter((v) => v.date === visitSelectedDate);
 
   const alldayZone = document.getElementById('visit-allday-zone');
@@ -832,7 +888,7 @@ function openVisitModal(v = null, defaultTime = '10:00') {
   document.getElementById('visit-all-day').checked = isAllDay;
   document.getElementById('visit-time').disabled = isAllDay;
   document.getElementById('visit-time').value = v ? (v.time || defaultTime) : defaultTime;
-  document.getElementById('visit-client').value = v ? (v.client || 'Brak numeru') : 'Brak numeru';
+  document.getElementById('visit-client').value = v ? (v.client === 'Brak numeru' ? '' : (v.client || '')) : '';
   document.getElementById('visit-address').value = v ? (v.address || '') : '';
   document.getElementById('visit-desc').value = v ? (v.description || '') : '';
   visitModal.classList.add('open');
@@ -927,79 +983,6 @@ document.getElementById('visit-global-search').addEventListener('input', async (
       switchView('notatki');
     });
   });
-});
-
-// Import .ics
-document.getElementById('btn-import-ics').addEventListener('click', () => {
-  document.getElementById('ics-file-input').click();
-});
-
-function parseICS(text) {
-  const unfolded = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n[ \t]/g, '');
-  const lines = unfolded.split('\n');
-  const out = [];
-  let inEvent = false;
-  let cur = null;
-
-  for (const line of lines) {
-    const tr = line.trim();
-    if (/^BEGIN:VEVENT$/i.test(tr)) {
-      inEvent = true;
-      cur = { dt: '', summary: '', location: '', desc: '' };
-      continue;
-    }
-    if (/^END:VEVENT$/i.test(tr)) {
-      if (inEvent && cur && cur.dt) {
-        const m = cur.dt.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/);
-        if (m) {
-          const dateStr = `${m[1]}-${m[2]}-${m[3]}`;
-          const allDay = !m[4];
-          const timeStr = allDay ? '' : `${m[4]}:${m[5]}`;
-          const unesc = (s) => s.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').trim();
-          const summary = unesc(cur.summary);
-          const loc = unesc(cur.location);
-          const desc = unesc(cur.desc);
-          out.push({
-            type: 'sluzbowy',
-            date: dateStr,
-            all_day: allDay,
-            time: timeStr,
-            client: 'Brak numeru',
-            address: loc || summary,
-            description: [summary !== (loc || summary) ? summary : '', desc].filter(Boolean).join('\n')
-          });
-        }
-      }
-      inEvent = false;
-      cur = null;
-      continue;
-    }
-    if (!inEvent || !cur) continue;
-    const idx = line.indexOf(':');
-    if (idx === -1) continue;
-    const prop = line.slice(0, idx).split(';')[0].trim().toUpperCase();
-    const val = line.slice(idx + 1);
-    if (prop === 'DTSTART') cur.dt = val.trim();
-    else if (prop === 'SUMMARY') cur.summary = val;
-    else if (prop === 'LOCATION') cur.location = val;
-    else if (prop === 'DESCRIPTION') cur.desc = val;
-  }
-  return out;
-}
-
-document.getElementById('ics-file-input').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  const items = parseICS(await file.text());
-  for (const item of items) {
-    await DB.addVisit(item);
-  }
-  if (items.length > 0) {
-    visitSelectedDate = items[0].date;
-  }
-  e.target.value = '';
-  alert(`Zaimportowano wizyt: ${items.length}`);
-  refreshWizyty();
 });
 
 // =======================================================
@@ -1279,7 +1262,10 @@ document.getElementById('subtab-wycena-archive').addEventListener('click', () =>
 
 async function loadWyceny() {
   const items = await DB.getValuationItems();
-  const taxPct = parseFloat(await DB.getSetting('tax_level', '12')) || 12;
+  const taxRaw = parseFloat(await DB.getSetting('tax_level', '12'));
+  const healthRaw = parseFloat(await DB.getSetting('health_contribution_rate', '9'));
+  const taxPct = Number.isFinite(taxRaw) ? taxRaw : 12;
+  const healthPct = Number.isFinite(healthRaw) ? healthRaw : 9;
   const tbody = document.getElementById('wycena-table-body');
   tbody.innerHTML = '';
 
@@ -1328,11 +1314,13 @@ async function loadWyceny() {
 
   const grossMargin = totalSale - totalPurchase;
   const tax = Math.max(0, grossMargin * (taxPct / 100));
-  const netProfit = grossMargin - tax;
+  const health = Math.max(0, grossMargin * (healthPct / 100));
+  const netProfit = grossMargin - tax - health;
 
   document.getElementById('wycena-sum-brutto').textContent = `WARTOŚĆ OFERTY (BRUTTO): ${totalSale.toFixed(2)} zł`;
-  document.getElementById('wycena-sum-tax').textContent = `PODATEK (${taxPct}% od marży): ${tax.toFixed(2)} zł`;
-  document.getElementById('wycena-sum-net').textContent = `ZYSK NETTO: ${netProfit.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-tax').textContent = `PODATEK (${taxPct}% od zarobku): ${tax.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-health').textContent = `SKŁADKA ZDROWOTNA (${healthPct}% od zarobku): ${health.toFixed(2)} zł`;
+  document.getElementById('wycena-sum-net').textContent = `ZYSK NA CZYSTO: ${netProfit.toFixed(2)} zł`;
 }
 
 async function refreshWycenaArchive() {
@@ -1577,6 +1565,42 @@ document.getElementById('btn-wycena-pdf').addEventListener('click', async () => 
 // 5. NOTATKI
 // =======================================================
 const noteModal = document.getElementById('note-modal');
+let noteDraftPhotos = [];
+let noteLightboxPhotos = [];
+let noteLightboxIndex = 0;
+
+function normalizeNotePhoto(photo) {
+  if (typeof photo === 'string') return { dataUrl: photo, name: 'Zdjęcie' };
+  if (photo && typeof photo === 'object') {
+    const dataUrl = photo.dataUrl || photo.data_url || photo.src || '';
+    return dataUrl ? { ...photo, dataUrl, name: photo.name || 'Zdjęcie' } : null;
+  }
+  return null;
+}
+
+function renderNotePhotoPreview() {
+  const host = document.getElementById('note-photo-preview');
+  host.innerHTML = '';
+  noteDraftPhotos.forEach((rawPhoto, index) => {
+    const photo = normalizeNotePhoto(rawPhoto);
+    if (!photo) return;
+    const item = document.createElement('div');
+    item.className = 'note-photo-thumb';
+    const img = document.createElement('img');
+    img.src = photo.dataUrl;
+    img.alt = photo.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '✕';
+    remove.title = 'Usuń zdjęcie';
+    remove.addEventListener('click', () => {
+      noteDraftPhotos.splice(index, 1);
+      renderNotePhotoPreview();
+    });
+    item.append(img, remove);
+    host.appendChild(item);
+  });
+}
 
 function openNoteModal(note = null) {
   document.getElementById('note-modal-title').textContent = note && note.id ? 'Edytuj notatkę' : 'Nowa notatka';
@@ -1584,23 +1608,81 @@ function openNoteModal(note = null) {
   document.getElementById('note-title').value = note ? (note.title || '') : '';
   document.getElementById('note-urgent').checked = note ? Boolean(note.urgent) : false;
   document.getElementById('note-content').value = note ? (note.content || '') : '';
+  noteDraftPhotos = note && Array.isArray(note.photos) ? note.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+  document.getElementById('note-photos-input').value = '';
+  renderNotePhotoPreview();
   noteModal.classList.add('open');
 }
 
 document.getElementById('btn-add-note').addEventListener('click', () => openNoteModal(null));
 document.getElementById('btn-cancel-note').addEventListener('click', () => noteModal.classList.remove('open'));
 
+document.getElementById('note-photos-input').addEventListener('change', async (event) => {
+  const files = Array.from(event.target.files || []);
+  for (const file of files) {
+    if (!file.type.startsWith('image/')) continue;
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Nie udało się odczytać zdjęcia.'));
+      reader.readAsDataURL(file);
+    });
+    noteDraftPhotos.push({ dataUrl, name: file.name, type: file.type, size: file.size });
+  }
+  event.target.value = '';
+  renderNotePhotoPreview();
+});
+
 document.getElementById('btn-save-note').addEventListener('click', async () => {
   const id = document.getElementById('note-id').value;
   const payload = {
     title: document.getElementById('note-title').value.trim() || 'Bez tytułu',
     urgent: document.getElementById('note-urgent').checked,
-    content: document.getElementById('note-content').value.trim()
+    content: document.getElementById('note-content').value.trim(),
+    photos: noteDraftPhotos
   };
   if (id) await DB.updateNote(id, payload);
   else await DB.addNote(payload);
   noteModal.classList.remove('open');
-  loadNotes();
+  await loadNotes();
+});
+
+function openNoteLightbox(photos, index = 0) {
+  noteLightboxPhotos = photos.map(normalizeNotePhoto).filter(Boolean);
+  if (!noteLightboxPhotos.length) return;
+  noteLightboxIndex = Math.max(0, Math.min(index, noteLightboxPhotos.length - 1));
+  renderNoteLightbox();
+  document.getElementById('note-photo-lightbox').classList.add('open');
+}
+function renderNoteLightbox() {
+  const photo = noteLightboxPhotos[noteLightboxIndex];
+  document.getElementById('note-photo-full').src = photo.dataUrl;
+  document.getElementById('note-photo-counter').textContent = `${noteLightboxIndex + 1} / ${noteLightboxPhotos.length}`;
+  document.getElementById('note-photo-prev').disabled = noteLightboxPhotos.length < 2;
+  document.getElementById('note-photo-next').disabled = noteLightboxPhotos.length < 2;
+}
+function moveNoteLightbox(delta) {
+  if (!noteLightboxPhotos.length) return;
+  noteLightboxIndex = (noteLightboxIndex + delta + noteLightboxPhotos.length) % noteLightboxPhotos.length;
+  renderNoteLightbox();
+}
+document.getElementById('btn-close-note-lightbox').addEventListener('click', () => document.getElementById('note-photo-lightbox').classList.remove('open'));
+let noteLightboxTouchX = 0;
+document.querySelector('.photo-lightbox-stage').addEventListener('touchstart', (event) => {
+  if (event.touches.length === 1) noteLightboxTouchX = event.touches[0].clientX;
+}, { passive: true });
+document.querySelector('.photo-lightbox-stage').addEventListener('touchend', (event) => {
+  if (!event.changedTouches.length) return;
+  const dx = event.changedTouches[0].clientX - noteLightboxTouchX;
+  if (Math.abs(dx) > 45) moveNoteLightbox(dx < 0 ? 1 : -1);
+}, { passive: true });
+document.getElementById('note-photo-prev').addEventListener('click', () => moveNoteLightbox(-1));
+document.getElementById('note-photo-next').addEventListener('click', () => moveNoteLightbox(1));
+document.addEventListener('keydown', (event) => {
+  if (!document.getElementById('note-photo-lightbox').classList.contains('open')) return;
+  if (event.key === 'Escape') document.getElementById('note-photo-lightbox').classList.remove('open');
+  if (event.key === 'ArrowLeft') moveNoteLightbox(-1);
+  if (event.key === 'ArrowRight') moveNoteLightbox(1);
 });
 
 async function loadNotes() {
@@ -1609,13 +1691,12 @@ async function loadNotes() {
   const filtered = q ? list.filter((n) => `${n.title || ''} ${n.content || ''}`.toLowerCase().includes(q)) : list;
   const container = document.getElementById('notes-list');
   container.innerHTML = '';
-
   if (!filtered.length) {
     container.innerHTML = '<p style="color:#7f8c8d; text-align:center;">Brak notatek.</p>';
     return;
   }
-
   for (const n of filtered) {
+    const photos = Array.isArray(n.photos) ? n.photos.map(normalizeNotePhoto).filter(Boolean) : [];
     const div = document.createElement('div');
     div.className = `note-card ${n.urgent ? 'urgent' : ''}`;
     div.innerHTML = `
@@ -1624,17 +1705,20 @@ async function loadNotes() {
         <small style="color:#7f8c8d;">${escapeHtml((n.created_at || '').slice(0, 16).replace('T', ' '))}</small>
       </div>
       <div style="white-space:pre-wrap; font-size:13.5px; margin-bottom:8px;">${escapeHtml(n.content)}</div>
+      ${photos.length ? `<div class="note-gallery" aria-label="Zdjęcia w notatce">${photos.map((p, i) => `<button type="button" class="note-gallery-item" data-photo-index="${i}" aria-label="Otwórz zdjęcie ${i + 1}"><img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" loading="lazy"></button>`).join('')}</div>` : ''}
       <div class="row-gap">
         <button class="btn btn-neutral btn-sm btn-edit-note">Edytuj</button>
         <button class="btn btn-danger btn-sm btn-del-note">Usuń</button>
-      </div>
-    `;
+      </div>`;
     div.querySelector('.btn-edit-note').addEventListener('click', () => openNoteModal(n));
     div.querySelector('.btn-del-note').addEventListener('click', async () => {
       if (confirm('Usunąć tę notatkę?')) {
         await DB.deleteNote(n.id);
         loadNotes();
       }
+    });
+    div.querySelectorAll('.note-gallery-item').forEach((button) => {
+      button.addEventListener('click', () => openNoteLightbox(photos, Number(button.dataset.photoIndex)));
     });
     container.appendChild(div);
   }
@@ -1700,6 +1784,10 @@ async function finalizeSessionLogin(password) {
 
   await loadSettingsUI();
   await refreshDziennik();
+  // Widok Kalendarz / Wizyty jest domyślną zakładką, więc odśwież go
+  // również po odblokowaniu bazy. Wcześniej renderował się dopiero po
+  // ręcznej zmianie daty lub miesiąca.
+  await refreshWizyty();
 }
 
 document.getElementById('btn-auth-unlock').addEventListener('click', async () => {
@@ -2029,30 +2117,81 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
 
 async function loadSettingsUI() {
   document.getElementById('set-tax').value = await DB.getSetting('tax_level', '12');
+  document.getElementById('set-health').value = await DB.getSetting('health_contribution_rate', '9');
   document.getElementById('set-margin').value = await DB.getSetting('store_margin', '20');
   document.getElementById('set-low-stock').value = await DB.getSetting('low_stock_threshold', '3');
 }
 
 document.getElementById('btn-save-settings').addEventListener('click', async () => {
   await DB.saveSetting('tax_level', document.getElementById('set-tax').value);
+  await DB.saveSetting('health_contribution_rate', document.getElementById('set-health').value);
   await DB.saveSetting('store_margin', document.getElementById('set-margin').value);
   await DB.saveSetting('low_stock_threshold', document.getElementById('set-low-stock').value);
+  await loadWyceny();
   alert('Ustawienia zapisane.');
+});
+
+
+// Informacje o wersji i aktualizacja aplikacji
+document.getElementById('app-version').textContent = `Moje Biuro PWA v${APP_VERSION}`;
+document.getElementById('btn-check-update').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-check-update');
+  btn.disabled = true; btn.textContent = 'Sprawdzam…';
+  let updateFound = false;
+  try {
+    if (!('serviceWorker' in navigator)) throw new Error('Ta przeglądarka nie obsługuje aktualizacji PWA.');
+    swRegistration = swRegistration || await navigator.serviceWorker.getRegistration('./');
+    if (!swRegistration) swRegistration = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+    const onUpdateFound = () => {
+      updateFound = true;
+      const worker = swRegistration.installing;
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          swReloadPending = true;
+          worker.postMessage({ type: 'SKIP_WAITING' });
+        }
+      });
+    };
+    swRegistration.addEventListener('updatefound', onUpdateFound, { once: true });
+    swReloadPending = true;
+    await swRegistration.update();
+    if (swRegistration.waiting) {
+      updateFound = true;
+      swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      btn.textContent = 'Instaluję aktualizację…';
+      return;
+    }
+    if (swRegistration.installing) {
+      updateFound = true;
+      btn.textContent = 'Instaluję aktualizację…';
+      return;
+    }
+    if (!updateFound) {
+      swReloadPending = false;
+      alert('Aplikacja jest aktualna.');
+    }
+  } catch (err) {
+    swReloadPending = false;
+    alert('Nie udało się sprawdzić aktualizacji: ' + err.message);
+  } finally {
+    if (!swReloadPending) { btn.disabled = false; btn.textContent = '🔄 Sprawdź / wymuś aktualizację'; }
+  }
 });
 
 // =======================================================
 // ZDARZENIA NAWIGACJI I INICJALIZACJA
 // =======================================================
 document.getElementById('cal-prev').addEventListener('click', () => {
-  viewMonth--;
-  if (viewMonth < 0) { viewMonth = 11; viewYear--; }
-  renderCalendar();
+  if (!journalFullMonth) { const d = new Date(`${selectedDate}T12:00:00`); d.setDate(d.getDate() - 14); selectedDate = d.toISOString().slice(0,10); viewYear = d.getFullYear(); viewMonth = d.getMonth(); }
+  else { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } }
+  refreshDziennik();
 });
 
 document.getElementById('cal-next').addEventListener('click', () => {
-  viewMonth++;
-  if (viewMonth > 11) { viewMonth = 0; viewYear++; }
-  renderCalendar();
+  if (!journalFullMonth) { const d = new Date(`${selectedDate}T12:00:00`); d.setDate(d.getDate() + 14); selectedDate = d.toISOString().slice(0,10); viewYear = d.getFullYear(); viewMonth = d.getMonth(); }
+  else { viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } }
+  refreshDziennik();
 });
 
 document.getElementById('btn-today').addEventListener('click', () => {
@@ -2061,6 +2200,12 @@ document.getElementById('btn-today').addEventListener('click', () => {
   viewYear = y;
   viewMonth = m - 1;
   document.getElementById('dziennik-search').value = '';
+  refreshDziennik();
+});
+
+document.getElementById('btn-toggle-journal-cal').addEventListener('click', () => {
+  journalFullMonth = !journalFullMonth;
+  const [y, m] = selectedDate.split('-').map(Number); viewYear = y; viewMonth = m - 1;
   refreshDziennik();
 });
 
@@ -2105,6 +2250,38 @@ document.getElementById('btn-visit-today').addEventListener('click', () => {
   visitMonth = m - 1;
   refreshWizyty();
 });
+
+
+function attachDaySwipe(element, getDate, setDate) {
+  if (!element) return;
+  let sx = 0, sy = 0, active = false;
+  element.addEventListener('touchstart', (event) => {
+    if (event.touches.length !== 1) return;
+    sx = event.touches[0].clientX; sy = event.touches[0].clientY; active = true;
+  }, { passive: true });
+  element.addEventListener('touchend', (event) => {
+    if (!active || !event.changedTouches.length) return;
+    active = false;
+    const dx = event.changedTouches[0].clientX - sx;
+    const dy = event.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+    const d = new Date(`${getDate()}T12:00:00`);
+    d.setDate(d.getDate() + (dx < 0 ? 1 : -1));
+    setDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+  }, { passive: true });
+}
+attachDaySwipe(document.querySelector('#view-dziennik .journal-entries-panel'), () => selectedDate, (date) => {
+  selectedDate = date;
+  const [y, m] = date.split('-').map(Number); viewYear = y; viewMonth = m - 1;
+  document.getElementById('dziennik-search').value = '';
+  refreshDziennik();
+});
+attachDaySwipe(document.querySelector('#view-wizyty .visits-day-panel'), () => visitSelectedDate, (date) => {
+  visitSelectedDate = date;
+  const [y, m] = date.split('-').map(Number); visitYear = y; visitMonth = m - 1;
+  expandedVisitId = null; refreshWizyty();
+});
+
 
 async function init() {
   const currY = new Date().getFullYear();

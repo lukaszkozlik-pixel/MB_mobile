@@ -60,8 +60,8 @@
     <!-- MENU BOCZNE -->
     <aside class="sidebar">
       <div class="sidebar-title">MOJE BIURO</div>
-      <button class="menu-btn active" data-view="dziennik">📝 Dziennik Prac</button>
-      <button class="menu-btn" data-view="wizyty">📅 Kalendarz / Wizyty</button>
+      <button class="menu-btn active" data-view="wizyty">📅 Kalendarz / Wizyty</button>
+      <button class="menu-btn" data-view="dziennik">📝 Dziennik Prac</button>
       <button class="menu-btn" data-view="remanent">📦 Remanent</button>
       <button class="menu-btn" data-view="wyceny">💼 Wyceny</button>
       <button class="menu-btn" data-view="notatki">🗒️ Notatki</button>
@@ -75,7 +75,7 @@
     <!-- GŁÓWNA TREŚĆ -->
     <main class="main-content">
       <!-- ==================== 1. DZIENNIK PRAC ==================== -->
-      <section id="view-dziennik" class="view-section active">
+      <section id="view-dziennik" class="view-section">
         <div class="dziennik-grid">
           <div class="panel-card">
             <div class="cal-header">
@@ -84,6 +84,7 @@
               <button class="btn btn-neutral btn-sm" id="cal-next">▶</button>
             </div>
             <div class="cal-grid" id="cal-grid"></div>
+            <button type="button" class="btn btn-neutral btn-sm" id="btn-toggle-journal-cal">▼ Pokaż cały miesiąc</button>
 
             <div class="legend-row">
               <span class="legend-item"><span class="dot dot-przychod"></span> Przychód</span>
@@ -93,36 +94,12 @@
             </div>
 
             <div class="row-gap">
-              <button class="btn btn-neutral btn-sm" id="btn-today">📅 Dziś</button>
-              <button class="btn btn-cyan btn-sm" id="btn-monthly-report">📊 Raport m-c</button>
-              <button class="btn btn-sky btn-sm" id="btn-yearly-report">📊 Raport roczny</button>
+              <button class="btn btn-neutral btn-sm" id="btn-today" hidden>📅 Dziś</button>
             </div>
 
-            <div class="row-gap">
-              <strong>Statystyki za rok:</strong>
-              <select id="dziennik-year-select"></select>
-            </div>
-
-            <div class="table-wrap" style="max-height: 280px;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>M-c</th>
-                    <th class="num">Przychód</th>
-                    <th class="num">Koszt</th>
-                    <th class="num">Zysk</th>
-                  </tr>
-                </thead>
-                <tbody id="yearly-summary-body"></tbody>
-              </table>
-            </div>
-
-            <div class="yearly-total-banner" id="yearly-total-label">
-              Suma roczna: 0.00 zł
-            </div>
           </div>
 
-          <div class="panel-card">
+          <div class="panel-card journal-entries-panel">
             <div class="row-gap" style="justify-content: space-between;">
               <h2 id="selected-date-title" style="font-size: 18px;">Wpisy z dnia: 2026-12-10</h2>
               <div class="row-gap">
@@ -163,11 +140,41 @@
               </div>
             </div>
           </div>
+          <div class="panel-card journal-summary-panel">
+            <h3>Podsumowanie miesięczne i roczne</h3>
+            <p class="settings-help">Raporty odczytują oznaczenia kolorami w opisach wpisów: żółty oznacza przychód, pomarańczowy koszt, a czerwony kwotę bezgotówkową. Nie usuwaj kolorowego tła podczas edycji opisów.</p>
+            <div class="row-gap">
+              <button class="btn btn-cyan btn-sm" id="btn-monthly-report">📊 Raport m-c</button>
+              <button class="btn btn-sky btn-sm" id="btn-yearly-report">📊 Raport roczny</button>
+            </div>
+            <div class="row-gap">
+              <strong>Statystyki za rok:</strong>
+              <select id="dziennik-year-select"></select>
+            </div>
+
+            <div class="table-wrap" style="max-height: 280px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>M-c</th>
+                    <th class="num">Przychód</th>
+                    <th class="num">Koszt</th>
+                    <th class="num">Zysk</th>
+                  </tr>
+                </thead>
+                <tbody id="yearly-summary-body"></tbody>
+              </table>
+            </div>
+
+            <div class="yearly-total-banner" id="yearly-total-label">
+              Suma roczna: 0.00 zł
+            </div>
+          </div>
         </div>
       </section>
 
       <!-- ==================== 2. KALENDARZ / WIZYTY ==================== -->
-      <section id="view-wizyty" class="view-section">
+      <section id="view-wizyty" class="view-section active">
         <div class="visits-layout">
           <div class="panel-card">
             <div class="cal-header">
@@ -182,18 +189,13 @@
               <span class="legend-item"><span class="vdot"></span> Służbowy</span>
               <span class="legend-item"><span class="vdot private"></span> Prywatny</span>
             </div>
-
-            <div class="row-gap">
-              <button class="btn btn-orange btn-sm" id="btn-import-ics">📥 Importuj .ics</button>
-              <input type="file" id="ics-file-input" accept=".ics,text/calendar" style="display:none;" />
-            </div>
           </div>
 
-          <div class="panel-card">
+          <div class="panel-card visits-day-panel">
             <div class="row-gap" style="justify-content: space-between;">
               <h2 id="visit-selected-day-title" style="font-size: 18px; color: #e67e22;">2026-12-10</h2>
               <div class="row-gap">
-                <button class="btn btn-neutral btn-sm" id="btn-visit-today">📅 Dziś</button>
+                <button class="btn btn-neutral btn-sm" id="btn-visit-today" hidden>📅 Dziś</button>
                 <input type="search" id="visit-global-search" placeholder="🔍 Szukaj wizyt i notatek..." style="min-width: 210px;" />
                 <button class="btn btn-orange btn-sm" id="btn-add-visit">＋ Dodaj wizytę</button>
               </div>
@@ -299,7 +301,8 @@
 
             <div class="summary-box" style="justify-content:flex-end; flex-wrap:wrap;">
               <div id="wycena-sum-brutto" style="font-weight:700; color:#34495e;">WARTOŚĆ OFERTY (BRUTTO): 0.00 zł</div>
-              <div id="wycena-sum-tax" style="font-weight:700; color:#e74c3c;">PODATEK od marży: 0.00 zł</div>
+              <div id="wycena-sum-tax" style="font-weight:700; color:#e74c3c;">PODATEK: 0.00 zł</div>
+              <div id="wycena-sum-health" style="font-weight:700; color:#c0392b;">SKŁADKA ZDROWOTNA: 0.00 zł</div>
               <div id="wycena-sum-net" style="font-weight:700; color:#27ae60; font-size:16px;">ZYSK NETTO: 0.00 zł</div>
             </div>
           </div>
@@ -378,20 +381,29 @@
 
           <div class="panel-card">
             <h3>⚙️ Ustawienia obliczeń i raportów</h3>
+            <p class="settings-help">W wycenie zarobek to wartość sprzedaży minus koszt zakupu. Podatek i składka zdrowotna są liczone osobno od całego zarobku, a następnie odejmowane, aby pokazać zysk na czysto. Stawka podatku jest też używana w raportach Dziennika; składka zdrowotna dotyczy wyceny.</p>
             <div class="form-grid">
-              <label for="set-tax">Podatek (%):</label>
-              <input type="number" id="set-tax" step="1" min="0" max="100" value="12" />
+              <label for="set-tax">Podatek od zarobku (%):</label>
+              <input type="number" id="set-tax" step="0.1" min="0" max="100" value="12" />
 
-              <label for="set-margin">Prowizja sklep (zł):</label>
+              <label for="set-health">Składka zdrowotna (%):</label>
+              <input type="number" id="set-health" step="0.1" min="0" max="100" value="9" />
+
+              <label for="set-margin">Prowizja sklepu (zł):</label>
               <input type="number" id="set-margin" step="0.01" min="0" value="20" />
 
-              <label for="set-low-stock">Próg niskiego stanu:</label>
+              <label for="set-low-stock">Próg niskiego stanu magazynowego (szt.):</label>
               <input type="number" id="set-low-stock" step="1" min="0" value="3" />
             </div>
             <button class="btn btn-primary" id="btn-save-settings">💾 Zapisz ustawienia</button>
+            <hr class="settings-divider" />
+            <h4>Aktualizacja aplikacji</h4>
+            <p class="settings-help">Sprawdź, czy jest dostępna nowa wersja. Jeśli aktualizacja zostanie pobrana, aplikacja uruchomi się ponownie. Twoje dane zapisane w bazie pozostają bez zmian.</p>
+            <button type="button" class="btn btn-neutral" id="btn-check-update">🔄 Sprawdź / wymuś aktualizację</button>
           </div>
         </div>
       </section>
+      <footer class="app-footer"><span id="app-version">Moje Biuro PWA</span><span>•</span><span>Aktualizacje dostępne w ustawieniach</span></footer>
     </main>
   </div>
 
@@ -425,12 +437,17 @@
           <button type="button" class="btn btn-neutral btn-sm" data-cmd="underline"><u>U</u></button>
           <button type="button" class="btn btn-neutral btn-sm" data-cmd="removeFormat">Wyczyść styl</button>
           <span style="width: 1px; background: #ccc; margin: 0 3px;"></span>
+          <button type="button" class="preset-btn" style="background:#55cc55; color:#000;" data-fg="#000000" data-bg="#55cc55">Zielony</button>
           <button type="button" class="preset-btn" style="background:#e74c3c; color:#fff;" data-fg="#ffffff" data-bg="#e74c3c">Karta / Blik</button>
           <button type="button" class="preset-btn" style="background:#ffaa00; color:#000;" data-fg="#000000" data-bg="#ffaa00">koszt</button>
           <button type="button" class="preset-btn" style="background:#ffff00; color:#000;" data-fg="#000000" data-bg="#ffff00">przychód</button>
           <button type="button" class="preset-btn" style="background:#55ffff; color:#000;" data-fg="#000000" data-bg="#55ffff">Sklep</button>
           <button type="button" class="preset-btn" style="background:#dddcd8; color:#000;" data-fg="#000000" data-bg="#dddcd8">Opis</button>
           <button type="button" class="preset-btn" style="background:#ffaaff; color:#fff;" data-fg="#ffffff" data-bg="#ffaaff">ZUS - zdrow.</button>
+          <span class="editor-color-separator"></span>
+          <label class="editor-color-control">Tło <input type="color" id="entry-bg-color" value="#55cc55" /></label>
+          <label class="editor-color-control">Tekst <input type="color" id="entry-fg-color" value="#000000" /></label>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-apply-custom-colors">Zastosuj kolory</button>
         </div>
         <div id="entry-editor" class="rich-editor" contenteditable="true"></div>
       </div>
@@ -583,11 +600,29 @@
 
         <label>Treść:</label>
         <textarea id="note-content" rows="6" placeholder="Wpisz treść notatki..."></textarea>
+        <label>Zdjęcia:</label>
+        <div class="note-photo-controls">
+          <input type="file" id="note-photos-input" accept="image/*" multiple />
+          <small>Zdjęcia zachowują oryginalną rozdzielczość — bez skalowania i kompresji.</small>
+          <div id="note-photo-preview" class="note-photo-grid"></div>
+        </div>
       </div>
       <div class="row-gap" style="justify-content: flex-end;">
         <button type="button" class="btn btn-danger" id="btn-cancel-note">Anuluj</button>
         <button type="button" class="btn btn-success" id="btn-save-note">💾 Zapisz notatkę</button>
       </div>
+    </div>
+  </div>
+
+  <div class="photo-lightbox" id="note-photo-lightbox" role="dialog" aria-modal="true" aria-label="Galeria zdjęć">
+    <div class="photo-lightbox-top">
+      <span id="note-photo-counter">1 / 1</span>
+      <button type="button" class="btn btn-neutral btn-sm" id="btn-close-note-lightbox">✕ Zamknij</button>
+    </div>
+    <div class="photo-lightbox-stage">
+      <button type="button" id="note-photo-prev" aria-label="Poprzednie zdjęcie">❮</button>
+      <img id="note-photo-full" alt="Zdjęcie z notatki" />
+      <button type="button" id="note-photo-next" aria-label="Następne zdjęcie">❯</button>
     </div>
   </div>
 
