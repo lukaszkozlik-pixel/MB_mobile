@@ -794,3 +794,19 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
 .editor-color-control input[type="color"] { width: 30px; height: 28px; padding: 1px; border: 0; background: transparent; cursor: pointer; }
 @media (max-width: 600px) { .editor-toolbar { margin-bottom: 18px; gap: 7px; } .rich-editor { min-height: 180px; } }
 \n\n/* Wersja aplikacji i pomoc w ustawieniach */\n.app-footer { display:flex; justify-content:center; align-items:center; gap:8px; padding:10px 4px 2px; color:#7f8c8d; font-size:11px; }\n.settings-help { color:#65727c; font-size:12px; line-height:1.45; margin:0 0 4px; }\n.settings-divider { border:0; border-top:1px solid #e1e6ea; margin:6px 0; }\n#btn-toggle-journal-cal { align-self:stretch; }\n@media (min-width:961px) { .visits-layout > .panel-card:first-child .visit-cell { min-height:48px; } }\n@media (max-width:960px) {\n  #view-dziennik .cal-day { min-height:44px; }\n  #view-dziennik .cal-grid { gap:4px; }\n  .app-footer { padding-bottom:12px; }\n}\n
+/* Na telefonie stopka jest stale widoczna, a tresc ma miejsce, by nie chowac sie pod nia. */
+@media (max-width: 960px) {
+  .main-content { padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px)); }
+  .app-footer {
+    position: fixed;
+    z-index: 60;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    min-height: 32px;
+    padding: 7px 8px calc(7px + env(safe-area-inset-bottom, 0px));
+    background: rgba(244, 246, 249, .98);
+    border-top: 1px solid #dfe4e8;
+    box-shadow: 0 -2px 8px rgba(0,0,0,.06);
+  }
+}

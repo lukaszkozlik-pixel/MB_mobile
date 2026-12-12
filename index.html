@@ -66,10 +66,10 @@
       <button class="menu-btn" data-view="wyceny">💼 Wyceny</button>
       <button class="menu-btn" data-view="notatki">🗒️ Notatki</button>
       <div class="sidebar-spacer"></div>
+      <button class="menu-btn" data-view="backup">🔐 Kopia &amp; Ustawienia</button>
       <button class="menu-btn" id="btn-logout-save" style="background:#c0392b; color:#fff; font-weight:700;">
         🔒 Wyloguj i zapisz
       </button>
-      <button class="menu-btn" data-view="backup">🔐 Kopia &amp; Ustawienia</button>
     </aside>
 
     <!-- GŁÓWNA TREŚĆ -->
@@ -142,8 +142,7 @@
           </div>
           <div class="panel-card journal-summary-panel">
             <h3>Podsumowanie miesięczne i roczne</h3>
-            <p class="settings-help">Raporty odczytują oznaczenia kolorami w opisach wpisów: żółty oznacza przychód, pomarańczowy koszt, a czerwony kwotę bezgotówkową. Nie usuwaj kolorowego tła podczas edycji opisów.</p>
-            <div class="row-gap">
+             <div class="row-gap">
               <button class="btn btn-cyan btn-sm" id="btn-monthly-report">📊 Raport m-c</button>
               <button class="btn btn-sky btn-sm" id="btn-yearly-report">📊 Raport roczny</button>
             </div>
@@ -403,7 +402,7 @@
           </div>
         </div>
       </section>
-      <footer class="app-footer"><span id="app-version">Moje Biuro PWA</span><span>•</span><span>Aktualizacje dostępne w ustawieniach</span></footer>
+      <footer class="app-footer"><span id="app-version">Moje Biuro</span><span>•</span></footer>
     </main>
   </div>
 
@@ -421,15 +420,15 @@
         <input type="text" id="entry-address" placeholder="Adres klienta lub tytuł wpisu..." />
 
         <label>Przychód (zł):</label>
-        <input type="number" id="entry-revenue" step="0.01" min="0" value="0" />
+        <input type="number" id="entry-revenue" step="0.01" min="0" placeholder="0" />
 
         <label>Koszt (zł):</label>
-        <input type="number" id="entry-cost" step="0.01" min="0" value="0" />
+        <input type="number" id="entry-cost" step="0.01" min="0" placeholder="0" />
       </div>
 
       <div>
         <div style="font-size: 13px; font-weight: 700; margin-bottom: 4px;">
-          Opis (zaznacz kwotę lub nazwę sklepu i kliknij przycisk koloru do raportu):
+          Opis:
         </div>
         <div class="editor-toolbar">
           <button type="button" class="btn btn-neutral btn-sm" data-cmd="bold"><b>B</b></button>
@@ -437,7 +436,7 @@
           <button type="button" class="btn btn-neutral btn-sm" data-cmd="underline"><u>U</u></button>
           <button type="button" class="btn btn-neutral btn-sm" data-cmd="removeFormat">Wyczyść styl</button>
           <span style="width: 1px; background: #ccc; margin: 0 3px;"></span>
-          <button type="button" class="preset-btn" style="background:#55cc55; color:#000;" data-fg="#000000" data-bg="#55cc55">Zielony</button>
+          <button type="button" class="preset-btn" style="background:#55cc55; color:#000;" data-fg="#000000" data-bg="#55cc55">Dane</button>
           <button type="button" class="preset-btn" style="background:#e74c3c; color:#fff;" data-fg="#ffffff" data-bg="#e74c3c">Karta / Blik</button>
           <button type="button" class="preset-btn" style="background:#ffaa00; color:#000;" data-fg="#000000" data-bg="#ffaa00">koszt</button>
           <button type="button" class="preset-btn" style="background:#ffff00; color:#000;" data-fg="#000000" data-bg="#ffff00">przychód</button>
