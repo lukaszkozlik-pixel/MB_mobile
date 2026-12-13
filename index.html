@@ -458,6 +458,30 @@
     </div>
   </div>
 
+  <!-- MODAL: CHECKLISTA DNIA -->
+  <div class="modal-backdrop" id="day-checklist-modal">
+    <div class="modal-card day-checklist-modal-card">
+      <div class="day-checklist-modal-header">
+        <div>
+          <h3 id="day-checklist-title">Zadania na dzień</h3>
+          <div id="day-checklist-progress" class="day-checklist-progress"></div>
+        </div>
+        <button type="button" class="btn btn-neutral btn-sm" id="btn-day-checklist-cancel" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="day-checklist-add-row">
+        <input type="text" id="day-checklist-new-task" placeholder="Dodaj zadanie, np. zadzwonić do klienta..." />
+        <button type="button" class="btn btn-orange" id="btn-day-checklist-add">＋ Dodaj</button>
+      </div>
+      <div id="day-checklist-items" class="day-checklist-items"></div>
+      <div class="row-gap day-checklist-actions">
+        <button type="button" class="btn btn-danger" id="btn-day-checklist-delete">Usuń listę</button>
+        <span style="flex:1;"></span>
+        <button type="button" class="btn btn-neutral" id="btn-day-checklist-cancel-bottom">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-day-checklist-save">💾 Zapisz</button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: DODAJ / EDYTUJ WIZYTĘ -->
   <div class="modal-backdrop" id="visit-modal">
     <div class="modal-card" style="max-width: 540px;">

@@ -1,7 +1,7 @@
 // Lokalna baza danych IndexedDB dla całego pakietu Moje Biuro PWA
 
 const DB_NAME = 'MojeBiuroPWADB';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise = null;
 
@@ -37,6 +37,9 @@ function openDB() {
       }
       if (!db.objectStoreNames.contains('valuation_archive')) {
         db.createObjectStore('valuation_archive', { keyPath: 'id', autoIncrement: true });
+      }
+      if (!db.objectStoreNames.contains('day_checklists')) {
+        db.createObjectStore('day_checklists', { keyPath: 'date' });
       }
     };
 
@@ -425,6 +428,47 @@ export const DB = {
     });
   },
 
+  // === CHECKLISTY DNIA ===
+  async getAllDayChecklists() {
+    const db = await openDB();
+    const tx = db.transaction('day_checklists', 'readonly');
+    return reqToPromise(tx.objectStore('day_checklists').getAll());
+  },
+
+  async getDayChecklist(date) {
+    const db = await openDB();
+    const tx = db.transaction('day_checklists', 'readonly');
+    return reqToPromise(tx.objectStore('day_checklists').get(String(date)));
+  },
+
+  async saveDayChecklist(date, items) {
+    const cleanItems = (Array.isArray(items) ? items : [])
+      .map((item, index) => ({
+        id: item.id || `task-${Date.now()}-${index}`,
+        text: String(item.text || '').trim(),
+        done: Boolean(item.done),
+        order: index
+      }))
+      .filter((item) => item.text);
+    if (!cleanItems.length) {
+      const db = await openDB();
+      const tx = db.transaction('day_checklists', 'readwrite');
+      tx.objectStore('day_checklists').delete(String(date));
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      await this.markDirty();
+      return;
+    }
+    const record = { date: String(date), items: cleanItems, updated_at: new Date().toISOString() };
+    return withStore('day_checklists', 'readwrite', (store) => store.put(record));
+  },
+
+  async deleteDayChecklist(date) {
+    return withStore('day_checklists', 'readwrite', (store) => store.delete(String(date)));
+  },
+
   // === NOTATKI ===
   async getAllNotes() {
     const db = await openDB();
@@ -699,14 +743,15 @@ export const DB = {
   async exportFullSnapshot() {
     const db = await openDB();
     const readAll = (storeName) => reqToPromise(db.transaction(storeName, 'readonly').objectStore(storeName).getAll());
-    const [transactions, inventory, settings, visits, notes, valuation_items, valuation_archive] = await Promise.all([
+    const [transactions, inventory, settings, visits, notes, valuation_items, valuation_archive, day_checklists] = await Promise.all([
       readAll('transactions'),
       readAll('inventory'),
       readAll('settings'),
       readAll('visits'),
       readAll('notes'),
       readAll('valuation_items'),
-      readAll('valuation_archive')
+      readAll('valuation_archive'),
+      readAll('day_checklists')
     ]);
 
     const cleanSettings = settings.filter(
@@ -727,7 +772,8 @@ export const DB = {
       visits,
       notes,
       valuation_items,
-      valuation_archive
+      valuation_archive,
+      day_checklists
     };
   },
 
@@ -751,13 +797,13 @@ export const DB = {
 
     const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
     const db = await openDB();
-    const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive'];
+    const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
     const tx = db.transaction(stores, 'readwrite');
 
     for (const sName of stores) {
       const store = tx.objectStore(sName);
       store.clear();
-      const rows = snapshot[sName];
+      const rows = snapshot[sName] || [];
       if (Array.isArray(rows)) {
         for (const row of rows) {
           if (sName === 'settings' && ['syncthing_dir_handle', 'local_revision'].includes(row.key)) continue;
@@ -783,7 +829,7 @@ export const DB = {
     const localRev = await this.getRawSetting('local_revision', 0);
 
     const db = await openDB();
-    const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive'];
+    const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
     const tx = db.transaction(stores, 'readwrite');
 
     for (const sName of stores) {

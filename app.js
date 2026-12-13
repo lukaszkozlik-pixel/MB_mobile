@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.0.4';
+const APP_VERSION = '4.0.5';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -585,7 +585,7 @@ function minutesToSlotKey(mins) {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
-async function renderVisitCalendar(allVisits) {
+async function renderVisitCalendar(allVisits, allChecklists = []) {
   const grid = document.getElementById('vcal-grid');
   const label = document.getElementById('vcal-month-label');
   label.textContent = `${MONTH_NAMES[visitMonth]} ${visitYear}`;
@@ -653,6 +653,14 @@ async function renderVisitCalendar(allVisits) {
     const topSpan = document.createElement('span');
     topSpan.textContent = c.dayNum;
     div.appendChild(topSpan);
+    const dayChecklist = allChecklists.find((x) => x.date === c.dateStr);
+    if (dayChecklist && Array.isArray(dayChecklist.items) && dayChecklist.items.length) {
+      const marker = document.createElement('span');
+      marker.className = `checklist-day-marker ${dayChecklist.items.every((x) => x.done) ? 'complete' : 'pending'}`;
+      marker.textContent = '✓';
+      marker.title = `Lista zadań: ${dayChecklist.items.filter((x) => x.done).length}/${dayChecklist.items.length}`;
+      div.appendChild(marker);
+    }
 
     const timed = dayVisits.filter((v) => !v.all_day);
     if (timed.length > 0) {
@@ -666,7 +674,56 @@ async function renderVisitCalendar(allVisits) {
       div.appendChild(dots);
     }
 
+    let longPressTimer = null;
+    let longPressTriggered = false;
+    let touchGesture = false;
+
+    const startLongPress = () => {
+      if (longPressTimer) clearTimeout(longPressTimer);
+      longPressTriggered = false;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        longPressTriggered = true;
+        openDayChecklist(c.dateStr);
+      }, 600);
+    };
+    const cancelLongPress = () => {
+      if (longPressTimer) clearTimeout(longPressTimer);
+      longPressTimer = null;
+    };
+
+    // Dotyk ma osobną obsługę: Firefox na Androidzie może wysłać
+    // pointercancel w trakcie natywnej obsługi długiego przytrzymania.
+    div.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'touch') return;
+      if (event.button !== undefined && event.button !== 0) return;
+      startLongPress();
+    });
+    div.addEventListener('pointerup', cancelLongPress);
+    div.addEventListener('pointercancel', cancelLongPress);
+    div.addEventListener('pointerleave', cancelLongPress);
+
+    div.addEventListener('touchstart', (event) => {
+      touchGesture = true;
+      if (event.touches.length !== 1) {
+        cancelLongPress();
+        return;
+      }
+      startLongPress();
+    }, { passive: true });
+    div.addEventListener('touchmove', cancelLongPress, { passive: true });
+    div.addEventListener('touchend', cancelLongPress, { passive: true });
+    div.addEventListener('touchcancel', cancelLongPress, { passive: true });
+    div.addEventListener('contextmenu', (event) => {
+      if (touchGesture) event.preventDefault();
+    });
     div.addEventListener('click', () => {
+      if (longPressTriggered) {
+        longPressTriggered = false;
+        touchGesture = false;
+        return;
+      }
+      touchGesture = false;
       visitSelectedDate = c.dateStr;
       const [y, m] = c.dateStr.split('-').map(Number);
       visitYear = y;
@@ -740,8 +797,8 @@ async function moveVisitToJournal(visit) {
 }
 
 async function refreshWizyty() {
-  const allVisits = await DB.getAllVisits();
-  await renderVisitCalendar(allVisits);
+  const [allVisits, allChecklists] = await Promise.all([DB.getAllVisits(), DB.getAllDayChecklists()]);
+  await renderVisitCalendar(allVisits, allChecklists);
 
   document.getElementById('visit-selected-day-title').textContent = visitSelectedDate;
   const visitTodayButton = document.getElementById('btn-visit-today');
@@ -782,6 +839,16 @@ async function refreshWizyty() {
   const activeSlot = isToday && nowMins >= startMin && nowMins <= endMin ? minutesToSlotKey(nowMins) : null;
 
   let html = '';
+  const dayChecklist = allChecklists.find((x) => x.date === visitSelectedDate);
+  if (dayChecklist && Array.isArray(dayChecklist.items) && dayChecklist.items.length) {
+    const doneCount = dayChecklist.items.filter((x) => x.done).length;
+    const complete = doneCount === dayChecklist.items.length;
+    html += `<button type="button" class="day-checklist-chip ${complete ? 'complete' : 'pending'}" id="btn-open-day-checklist">
+      <span class="checklist-chip-icon">${complete ? '✓' : '☑'}</span>
+      <span><strong>Lista zadań</strong><small>${doneCount} z ${dayChecklist.items.length} wykonanych</small></span>
+      <span class="checklist-chip-arrow">›</span>
+    </button>`;
+  }
   if (early.length > 0) {
     html += `<div style="padding:6px 8px; background:#f8f9fa; border-bottom:1px solid #dcdde1;">
       <div style="font-size:11px; font-weight:700; color:#7f8c8d; margin-bottom:4px;">⏫ Przed 07:00</div>
@@ -820,6 +887,8 @@ async function refreshWizyty() {
 
   const timeline = document.getElementById('visit-timeline');
   timeline.innerHTML = html;
+  const checklistButton = document.getElementById('btn-open-day-checklist');
+  if (checklistButton) checklistButton.addEventListener('click', () => openDayChecklist(visitSelectedDate));
 
   document.querySelectorAll('#view-wizyty .visit-chip').forEach((chip) => {
     chip.addEventListener('click', (e) => {
@@ -876,6 +945,95 @@ async function refreshWizyty() {
     });
   });
 }
+
+// === CHECKLISTA DNIA ===
+let activeChecklistDate = null;
+let checklistDraft = [];
+
+function renderChecklistEditor() {
+  const list = document.getElementById('day-checklist-items');
+  const pending = checklistDraft.filter((item) => !item.done);
+  const completed = checklistDraft.filter((item) => item.done);
+  checklistDraft = [...pending, ...completed];
+  list.innerHTML = checklistDraft.map((item, index) => `
+    <div class="checklist-edit-row ${item.done ? 'is-done' : ''}" data-task-index="${index}">
+      <input type="checkbox" class="checklist-task-done" ${item.done ? 'checked' : ''} aria-label="Oznacz jako wykonane" />
+      <input type="text" class="checklist-task-text" value="${escapeHtml(item.text)}" placeholder="Co trzeba zrobić?" aria-label="Treść zadania" />
+      <button type="button" class="btn btn-danger btn-sm checklist-task-delete" aria-label="Usuń zadanie">✕</button>
+    </div>`).join('');
+  document.getElementById('day-checklist-progress').textContent =
+    `${completed.length} z ${checklistDraft.length} wykonanych`;
+}
+
+async function openDayChecklist(date) {
+  activeChecklistDate = date;
+  const existing = await DB.getDayChecklist(date);
+  checklistDraft = existing && Array.isArray(existing.items)
+    ? existing.items.map((item) => ({ ...item }))
+    : [];
+  document.getElementById('day-checklist-title').textContent = `Zadania na ${date}`;
+  renderChecklistEditor();
+  document.getElementById('day-checklist-modal').classList.add('open');
+  setTimeout(() => document.getElementById('day-checklist-new-task').focus(), 50);
+}
+
+function closeDayChecklist() {
+  document.getElementById('day-checklist-modal').classList.remove('open');
+  activeChecklistDate = null;
+}
+
+document.getElementById('btn-day-checklist-add').addEventListener('click', () => {
+  const input = document.getElementById('day-checklist-new-task');
+  const text = input.value.trim();
+  if (!text) return;
+  checklistDraft.push({ id: `task-${Date.now()}`, text, done: false });
+  input.value = '';
+  renderChecklistEditor();
+  input.focus();
+});
+
+document.getElementById('day-checklist-new-task').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    document.getElementById('btn-day-checklist-add').click();
+  }
+});
+
+document.getElementById('day-checklist-items').addEventListener('input', (event) => {
+  const row = event.target.closest('.checklist-edit-row');
+  if (!row || !event.target.classList.contains('checklist-task-text')) return;
+  checklistDraft[Number(row.dataset.taskIndex)].text = event.target.value;
+});
+
+document.getElementById('day-checklist-items').addEventListener('change', (event) => {
+  const row = event.target.closest('.checklist-edit-row');
+  if (!row || !event.target.classList.contains('checklist-task-done')) return;
+  checklistDraft[Number(row.dataset.taskIndex)].done = event.target.checked;
+  renderChecklistEditor();
+});
+
+document.getElementById('day-checklist-items').addEventListener('click', (event) => {
+  const button = event.target.closest('.checklist-task-delete');
+  if (!button) return;
+  const row = button.closest('.checklist-edit-row');
+  checklistDraft.splice(Number(row.dataset.taskIndex), 1);
+  renderChecklistEditor();
+});
+
+document.getElementById('btn-day-checklist-cancel').addEventListener('click', closeDayChecklist);
+document.getElementById('btn-day-checklist-cancel-bottom').addEventListener('click', closeDayChecklist);
+document.getElementById('btn-day-checklist-save').addEventListener('click', async () => {
+  const cleaned = checklistDraft.map((item) => ({ ...item, text: item.text.trim() })).filter((item) => item.text);
+  await DB.saveDayChecklist(activeChecklistDate, cleaned);
+  closeDayChecklist();
+  await refreshWizyty();
+});
+document.getElementById('btn-day-checklist-delete').addEventListener('click', async () => {
+  if (!activeChecklistDate || !confirm('Usunąć całą listę zadań dla tego dnia?')) return;
+  await DB.deleteDayChecklist(activeChecklistDate);
+  closeDayChecklist();
+  await refreshWizyty();
+});
 
 const visitModal = document.getElementById('visit-modal');
 
