@@ -138,6 +138,8 @@ body {
 .cal-day.other-month { color: #bdc3c7; background: #fafafa; }
 .cal-day.today { border: 1px solid #2980b9; font-weight: 700; }
 .cal-day.selected { background: #2c3e50; color: #ffffff; font-weight: 700; }
+/* Dzisiejszy dzień jest subtelnie zielony, ale wybór dnia ma pierwszeństwo. */
+.cal-day.today:not(.selected) { background: rgba(46, 160, 105, .13); border-color: rgba(39, 174, 96, .55); }
 
 .cal-dots {
   display: flex;
@@ -195,7 +197,7 @@ body {
 .visit-cell:hover { background: #fef5ec; }
 .visit-cell.empty { border: none; background: transparent; cursor: default; }
 .visit-cell.today { border: 2px solid #e67e22; font-weight: 700; }
-.visit-cell.selected { background: #e67e22; color: #fff; font-weight: 700; }
+.visit-cell.selected { background: rgba(230, 126, 34, .24); color: #8a470d; border-color: rgba(230, 126, 34, .75); font-weight: 700; }
 .visit-cell.allday-sluzbowy { background: #fdebd0; }
 .visit-cell.allday-prywatny { background: #d6eaf8; }
 .visit-cell.allday-both { background: linear-gradient(135deg, #fdebd0 50%, #d6eaf8 50%); }
@@ -887,3 +889,200 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
 
 /* Pewna obsługa przytrzymania dnia w kalendarzu na ekranach dotykowych */
 .visit-cell { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+
+
+/* Czytelne wyróżnienie bieżącego dnia w kalendarzu wizyt */
+.visit-cell.today {
+  background-color: rgba(230, 126, 34, 0.14);
+  border: 2px solid rgba(230, 126, 34, 0.58);
+}
+.visit-cell.today.selected {
+  background-color: rgba(230, 126, 34, 0.26);
+  border-color: rgba(230, 126, 34, 0.78);
+}
+
+/* Ciemny motyw */
+.theme-setting-row { display:flex; align-items:center; gap:9px; font-size:14px; cursor:pointer; }
+.theme-setting-row input { width:auto; }
+html.dark-theme body { background:#111820; color:#e5eaf0; }
+html.dark-theme .main-content { background:#111820; }
+html.dark-theme .panel-card,
+html.dark-theme .modal-card,
+html.dark-theme .visit-popover,
+html.dark-theme .checklist-modal-card { background:#202b36; color:#e5eaf0; border-color:#394957; }
+html.dark-theme input,
+html.dark-theme select,
+html.dark-theme textarea,
+html.dark-theme .rich-editor,
+html.dark-theme .entry-editor,
+html.dark-theme [contenteditable="true"] { background:#17212b; color:#e5eaf0; border-color:#465665; }
+html.dark-theme input::placeholder,
+html.dark-theme textarea::placeholder { color:#9aa8b5; }
+html.dark-theme table { color:#e5eaf0; }
+html.dark-theme th { background:#293744; color:#e5eaf0; }
+html.dark-theme td { border-color:#394957; }
+html.dark-theme .cal-day,
+html.dark-theme .visit-cell { background:#202b36; color:#e5eaf0; border-color:#394957; }
+html.dark-theme .cal-day.other-month { background:#18222c; color:#71808d; }
+html.dark-theme .cal-day:hover,
+html.dark-theme .visit-cell:hover { background:#2b3b49; }
+html.dark-theme .cal-day.selected { background:#2c5368; color:#fff; }
+html.dark-theme .cal-day.today:not(.selected) { background:rgba(46,160,105,.17); border-color:rgba(93,190,135,.62); color:#dff5e7; }
+html.dark-theme .visit-cell.selected { background:rgba(230,126,34,.30); color:#ffe0bd; border-color:rgba(255,166,77,.8); }
+html.dark-theme .visit-cell.today { background-color:rgba(230,126,34,.20); border-color:rgba(255,166,77,.7); }
+html.dark-theme .visit-cell.today.selected { background:#a85d20; }
+html.dark-theme .cal-weekday,
+html.dark-theme .settings-help,
+html.dark-theme .panel-card p { color:#b5c1cc; }
+html.dark-theme .modal-backdrop { background:rgba(0,0,0,.72); }
+html.dark-theme .editor-toolbar { background:#202b36; border-color:#394957; }
+html.dark-theme .entry-description { color:#e5eaf0; }
+html.dark-theme hr,
+html.dark-theme .settings-divider { border-color:#394957 !important; }
+html.dark-theme .visit-cell.allday-sluzbowy { background:#59452e; }
+html.dark-theme .visit-cell.allday-prywatny { background:#29485e; }
+html.dark-theme .visit-cell.allday-both { background:linear-gradient(135deg,#59452e 50%,#29485e 50%); }
+
+
+/* Dopracowanie kontrastu ciemnego motywu */
+html.dark-theme .note-card,
+html.dark-theme .note-card.urgent,
+html.dark-theme .summary-box,
+html.dark-theme .visit-search-results,
+html.dark-theme .allday-zone,
+html.dark-theme .timeline-scroll,
+html.dark-theme .checklist-edit-row,
+html.dark-theme .day-checklist-chip {
+  background:#293744 !important;
+  color:#e5eaf0 !important;
+  border-color:#465665;
+}
+html.dark-theme .note-card p,
+html.dark-theme .note-card div,
+html.dark-theme .note-card small,
+html.dark-theme .visit-chip,
+html.dark-theme .visit-popover,
+html.dark-theme .visit-popover div,
+html.dark-theme .visit-chip div { color:#e0e7ed; }
+html.dark-theme .visit-chip { background:#493b2d; border-left-color:#e99a50; }
+html.dark-theme .visit-chip.prywatny { background:#293f52; border-left-color:#65a9dc; }
+html.dark-theme .visit-popover { background:#263440; color:#e5eaf0; }
+html.dark-theme .slot-row { background:#202b36; border-bottom-color:#394957; }
+html.dark-theme .slot-row.is-hour { background:#293744; border-bottom-color:#526170; }
+html.dark-theme .slot-time-col { color:#bdc8d2; border-right-color:#465665; }
+html.dark-theme .slot-events-col { color:#e5eaf0; }
+html.dark-theme .allday-zone { background:#293744; border-color:#8a6746; }
+html.dark-theme tbody tr,
+html.dark-theme tr:nth-child(even),
+html.dark-theme tr:nth-child(odd) { background:#263440; color:#e5eaf0; }
+html.dark-theme tbody tr:nth-child(even) { background:#303f4c; }
+html.dark-theme tbody tr:hover { background:#3a4c5a; }
+html.dark-theme tr.selected-row { background:#29485e !important; }
+html.dark-theme tr.low-stock { background:#594b2c !important; }
+html.dark-theme tr.zero-stock { background:#593536 !important; }
+html.dark-theme .editor-toolbar { background:#293744; border-color:#465665; }
+html.dark-theme .preset-btn { border-color:#71808d; box-shadow:0 0 0 1px rgba(0,0,0,.18); }
+html.dark-theme input[type="color"] { background:#293744; border:1px solid #71808d; padding:2px; }
+html.dark-theme .checklist-edit-row > input[type="text"] { color:#e5eaf0; }
+html.dark-theme .checklist-edit-row.is-done { background:#263d33 !important; }
+html.dark-theme .day-checklist-chip.pending { background:#493b2d !important; color:#ffe0bd !important; }
+html.dark-theme .day-checklist-chip.complete { background:#294438 !important; color:#c8f0d7 !important; }
+html.dark-theme .visit-cell.selected { background:rgba(230,126,34,.30); color:#ffe0bd; border-color:rgba(255,166,77,.8); }
+html.dark-theme .visit-cell.today.selected { background:rgba(230,126,34,.38); }
+html.dark-theme .btn-neutral { background:#465665; color:#f1f5f8; }
+html.dark-theme .btn-neutral:hover { background:#536777; }
+
+
+/* Kontrolki własnego koloru w edytorze muszą pozostać czytelne w dark mode. */
+html.dark-theme .editor-color-control {
+  background: #293744;
+  color: #e5eaf0;
+  border-color: #71808d;
+}
+html.dark-theme .editor-color-control input[type="color"] {
+  background: #17212b;
+  border: 1px solid #71808d;
+  border-radius: 4px;
+  padding: 2px;
+}
+html.dark-theme #btn-apply-custom-colors {
+  background: #356b91;
+  color: #fff;
+  border-color: #5689ad;
+}
+html.dark-theme #btn-apply-custom-colors:hover { background: #417da5; }
+
+
+/* Rozróżnienie dzisiejszego dnia od wybranego dnia w kalendarzu wizyt.
+   Zielony = dziś, pomarańczowy = wybór użytkownika. */
+.visit-cell.today:not(.selected) {
+  background-color: rgba(46, 160, 105, .16) !important;
+  border-color: rgba(46, 160, 105, .62) !important;
+  color: #236b45;
+}
+.visit-cell.today.selected {
+  background-color: rgba(230, 126, 34, .27) !important;
+  border-color: rgba(230, 126, 34, .82) !important;
+}
+
+html.dark-theme .visit-cell.today:not(.selected) {
+  background-color: rgba(46, 160, 105, .25) !important;
+  border-color: rgba(93, 190, 135, .78) !important;
+  color: #dff5e7 !important;
+}
+html.dark-theme .visit-cell.today.selected,
+html.dark-theme .visit-cell.selected {
+  background-color: rgba(230, 126, 34, .36) !important;
+  border-color: rgba(255, 166, 77, .88) !important;
+  color: #ffe0bd !important;
+}
+
+/* Opisy wizyt zawierają historycznie kolory wpisane inline.
+   W dark mode nadpisujemy je, żeby tekst nie pozostał ciemnoszary. */
+html.dark-theme .visit-chip div[style*="color"],
+html.dark-theme .visit-popover div[style*="color"] {
+  color: #dce5ec !important;
+}
+
+
+/* Sekcje wizyt poza głównym zakresem godzin – obsługa obu motywów. */
+.visit-overflow-section {
+  padding: 6px 8px;
+  background: #f8f9fa;
+  border-bottom: 1px solid #dcdde1;
+}
+.visit-overflow-section.visit-overflow-late {
+  border-bottom: 0;
+  border-top: 1px solid #dcdde1;
+}
+.visit-overflow-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7f8c8d;
+  margin-bottom: 4px;
+}
+html.dark-theme .visit-overflow-section {
+  background: #293744 !important;
+  border-color: #465665 !important;
+  color: #e5eaf0;
+}
+html.dark-theme .visit-overflow-title { color: #c4d0da !important; }
+html.dark-theme .visit-overflow-section .visit-chip {
+  background: #493b2d !important;
+  color: #e5eaf0 !important;
+  border-left-color: #e99a50 !important;
+}
+html.dark-theme .visit-overflow-section .visit-chip.prywatny {
+  background: #293f52 !important;
+  border-left-color: #65a9dc !important;
+}
+html.dark-theme .visit-overflow-section .visit-chip strong,
+html.dark-theme .visit-overflow-section .visit-chip span,
+html.dark-theme .visit-overflow-section .visit-chip div,
+html.dark-theme .visit-popover strong,
+html.dark-theme .visit-popover div { color: #e0e7ed !important; }
+html.dark-theme .visit-popover {
+  background: #263440 !important;
+  color: #e5eaf0 !important;
+  border-color: #526575 !important;
+}

@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.0.5';
+const APP_VERSION = '4.1.0';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -460,8 +460,8 @@ function openEntryModal(row = null) {
   document.getElementById('entry-id').value = row && row.id ? row.id : '';
   document.getElementById('entry-date').value = row ? row.date : selectedDate;
   document.getElementById('entry-address').value = row ? row.address : '';
-  document.getElementById('entry-revenue').value = row ? row.revenue : 0;
-  document.getElementById('entry-cost').value = row ? row.cost : 0;
+  document.getElementById('entry-revenue').value = row ? String(row.revenue ?? 0).replace('.', ',') : '0';
+  document.getElementById('entry-cost').value = row ? String(row.cost ?? 0).replace('.', ',') : '0';
   entryEditor.innerHTML = row ? sanitizeRichHtml(row.description_html) : '';
   savedEditorRange = null;
   entryModal.classList.add('open');
@@ -545,13 +545,94 @@ document.getElementById('btn-apply-custom-colors').addEventListener('click', () 
 document.getElementById('btn-add-entry').addEventListener('click', () => openEntryModal(null));
 document.getElementById('btn-cancel-entry').addEventListener('click', () => entryModal.classList.remove('open'));
 
+function validateHighlightedAmounts() {
+  // Edytor może zapisać ten sam kolor jako HEX, RGB albo nazwę CSS.
+  const normalizeColor = (value) => {
+    const color = String(value || '').toLowerCase().replace(/\s+/g, '');
+    if (color === 'yellow' || color === 'rgb(255,255,0)') return '#ffff00';
+    if (color === 'orange' || color === 'rgb(255,170,0)') return '#ffaa00';
+    if (color === 'rgb(231,76,60)') return '#e74c3c';
+    return color;
+  };
+  const amountColors = new Set(['#ffff00', '#ffaa00', '#e74c3c']);
+  const highlighted = [...entryEditor.querySelectorAll('[style]')].filter((el) =>
+    amountColors.has(normalizeColor(el.style.backgroundColor))
+  );
+
+  // Waliduj tylko najbardziej zewnętrzne znaczniki kolorowego fragmentu.
+  const highlightedRoots = highlighted.filter((el) => {
+    const ownColor = normalizeColor(el.style.backgroundColor);
+    return !highlighted.some((parent) =>
+      parent !== el &&
+      normalizeColor(parent.style.backgroundColor) === ownColor &&
+      parent.contains(el)
+    );
+  });
+
+  for (const el of highlightedRoots) {
+    // Kolorowy fragment ma format: dowolny opis + kwota na samym końcu,
+    // np. „Rachunek za usługę 55,50”. Walidujemy wyłącznie końcowy token,
+    // a nie cały tekst fragmentu.
+    const fragmentText = (el.textContent || '')
+      .normalize('NFKC')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .trim();
+    const amountMatch = fragmentText.match(/(?:^|\s)(\d+(?:,\d{1,2})?)$/);
+    const textBeforeAmount = amountMatch
+      ? fragmentText.slice(0, amountMatch.index).trimEnd()
+      : '';
+    // Nie pozwól, aby błędna kwota ze spacją, np. „48 43”, została
+    // potraktowana jako poprawne „43”.
+    const splitNumber = /[\d,.]$/.test(textBeforeAmount);
+    if (!amountMatch || splitNumber) {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      entryEditor.focus();
+      alert(`Niepoprawna kwota w kolorowym fragmencie opisu: "${fragmentText}".\n\nKolorowy fragment powinien kończyć się kwotą zawierającą wyłącznie cyfry i opcjonalnie przecinek, np. „Rachunek 48,43”.`);
+      return false;
+    }
+  }
+  return true;
+}
+
+function parseJournalAmount(input, label) {
+  const raw = input.value;
+  if (raw.trim() === '') return 0;
+  // Kwoty wpisujemy z przecinkiem dziesiętnym. Bez kropek, spacji,
+  // separatorów tysięcy ani innych znaków, które mogłyby zmienić wartość.
+  if (!/^\d+(,\d{1,2})?$/.test(raw)) {
+    input.setCustomValidity(`${label}: wpisz kwotę jako liczbę, np. 300,50. Nie używaj kropek ani spacji.`);
+    input.reportValidity();
+    input.focus();
+    input.setCustomValidity('');
+    return null;
+  }
+  const value = Number(raw.replace(',', '.'));
+  if (!Number.isFinite(value) || value < 0) {
+    input.setCustomValidity(`${label}: kwota musi być liczbą nieujemną.`);
+    input.reportValidity();
+    input.focus();
+    input.setCustomValidity('');
+    return null;
+  }
+  return value;
+}
+
 document.getElementById('btn-save-entry').addEventListener('click', async () => {
+  if (!validateHighlightedAmounts()) return;
+
+  const revenueInput = document.getElementById('entry-revenue');
+  const costInput = document.getElementById('entry-cost');
+  const revenue = parseJournalAmount(revenueInput, 'Przychód');
+  if (revenue === null) return;
+  const cost = parseJournalAmount(costInput, 'Koszt');
+  if (cost === null) return;
+
   const id = document.getElementById('entry-id').value;
   const payload = {
     date: document.getElementById('entry-date').value || selectedDate,
     address: document.getElementById('entry-address').value.trim(),
-    revenue: parseFloat(document.getElementById('entry-revenue').value) || 0,
-    cost: parseFloat(document.getElementById('entry-cost').value) || 0,
+    revenue,
+    cost,
     description_html: sanitizeRichHtml(entryEditor.innerHTML)
   };
 
@@ -850,8 +931,8 @@ async function refreshWizyty() {
     </button>`;
   }
   if (early.length > 0) {
-    html += `<div style="padding:6px 8px; background:#f8f9fa; border-bottom:1px solid #dcdde1;">
-      <div style="font-size:11px; font-weight:700; color:#7f8c8d; margin-bottom:4px;">⏫ Przed 07:00</div>
+    html += `<div class="visit-overflow-section visit-overflow-early">
+      <div class="visit-overflow-title">⏫ Przed 07:00</div>
       <div class="row-gap">${early.map((v) => buildVisitChip(v)).join('')}</div>
       ${early.map((v) => (expandedVisitId === v.id ? buildVisitPopover(v) : '')).join('')}
     </div>`;
@@ -878,8 +959,8 @@ async function refreshWizyty() {
   }
 
   if (late.length > 0) {
-    html += `<div style="padding:6px 8px; background:#f8f9fa; border-top:1px solid #dcdde1;">
-      <div style="font-size:11px; font-weight:700; color:#7f8c8d; margin-bottom:4px;">⏬ Po 19:00</div>
+    html += `<div class="visit-overflow-section visit-overflow-late">
+      <div class="visit-overflow-title">⏬ Po 19:00</div>
       <div class="row-gap">${late.map((v) => buildVisitChip(v)).join('')}</div>
       ${late.map((v) => (expandedVisitId === v.id ? buildVisitPopover(v) : '')).join('')}
     </div>`;
@@ -2393,12 +2474,28 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
   }
 });
 
+function applyTheme(isDark) {
+  document.documentElement.classList.toggle('dark-theme', !!isDark);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.content = isDark ? '#18212b' : '#2c3e50';
+}
+
 async function loadSettingsUI() {
   document.getElementById('set-tax').value = await DB.getSetting('tax_level', '12');
   document.getElementById('set-health').value = await DB.getSetting('health_contribution_rate', '9');
   document.getElementById('set-margin').value = await DB.getSetting('store_margin', '20');
   document.getElementById('set-low-stock').value = await DB.getSetting('low_stock_threshold', '3');
+  const dark = (await DB.getSetting('dark_theme', 'false')) === 'true';
+  const themeToggle = document.getElementById('set-dark-theme');
+  if (themeToggle) themeToggle.checked = dark;
+  applyTheme(dark);
 }
+
+document.getElementById('set-dark-theme').addEventListener('change', async (event) => {
+  const enabled = event.target.checked;
+  applyTheme(enabled);
+  await DB.saveSetting('dark_theme', String(enabled));
+});
 
 document.getElementById('btn-save-settings').addEventListener('click', async () => {
   await DB.saveSetting('tax_level', document.getElementById('set-tax').value);

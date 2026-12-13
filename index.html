@@ -396,6 +396,10 @@
             </div>
             <button class="btn btn-primary" id="btn-save-settings">💾 Zapisz ustawienia</button>
             <hr class="settings-divider" />
+            <h4>Wygląd aplikacji</h4>
+            <label class="theme-setting-row"><input type="checkbox" id="set-dark-theme" /> Ciemny motyw</label>
+            <p class="settings-help">Motyw jest zapisywany w ustawieniach i będzie używany przy kolejnym uruchomieniu.</p>
+            <hr class="settings-divider" />
             <h4>Aktualizacja aplikacji</h4>
             <p class="settings-help">Sprawdź, czy jest dostępna nowa wersja. Jeśli aktualizacja zostanie pobrana, aplikacja uruchomi się ponownie. Twoje dane zapisane w bazie pozostają bez zmian.</p>
             <button type="button" class="btn btn-neutral" id="btn-check-update">🔄 Sprawdź / wymuś aktualizację</button>
@@ -420,10 +424,10 @@
         <input type="text" id="entry-address" placeholder="Adres klienta lub tytuł wpisu..." />
 
         <label>Przychód (zł):</label>
-        <input type="number" id="entry-revenue" step="0.01" min="0" placeholder="0" />
+        <input type="text" id="entry-revenue" inputmode="decimal" autocomplete="off" placeholder="0,00" />
 
         <label>Koszt (zł):</label>
-        <input type="number" id="entry-cost" step="0.01" min="0" placeholder="0" />
+        <input type="text" id="entry-cost" inputmode="decimal" autocomplete="off" placeholder="0,00" />
       </div>
 
       <div>
