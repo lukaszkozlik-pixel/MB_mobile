@@ -97,7 +97,11 @@
             <div class="row-gap">
               <button class="btn btn-neutral btn-sm" id="btn-today" hidden>📅 Dziś</button>
             </div>
-
+            
+            <div class="row-gap">
+              <button class="btn btn-cyan btn-sm" id="btn-monthly-report">📊 Raport m-c</button>
+              <button class="btn btn-sky btn-sm" id="btn-yearly-report">📊 Raport roczny</button>
+            </div>
           </div>
 
           <div class="panel-card journal-entries-panel">
@@ -141,12 +145,9 @@
               </div>
             </div>
           </div>
-          <div class="panel-card journal-summary-panel">
+         <!--  <div class="panel-card journal-summary-panel" style="visibility: hidden;">
             <h3>Podsumowanie miesięczne i roczne</h3>
-             <div class="row-gap">
-              <button class="btn btn-cyan btn-sm" id="btn-monthly-report">📊 Raport m-c</button>
-              <button class="btn btn-sky btn-sm" id="btn-yearly-report">📊 Raport roczny</button>
-            </div>
+             
             <div class="row-gap">
               <strong>Statystyki za rok:</strong>
               <select id="dziennik-year-select"></select>
@@ -169,105 +170,120 @@
             <div class="yearly-total-banner" id="yearly-total-label">
               Suma roczna: 0.00 zł
             </div>
-          </div>
+          </div> -->
         </div>
       </section>
 
       <!-- ==================== FINANSE ==================== -->
-      <section id="view-finanse" class="view-section">
+     <section id="view-finanse" class="view-section">
         <div class="finance-layout">
           <div class="finance-header panel-card">
             <div>
               <h2>Finanse</h2>
-              <p class="finance-subtitle">Dwa niezależne zestawienia: kwoty oznaczone kolorami oraz liczbowe pola Przychód/Koszt.</p>
             </div>
             <label class="finance-year-picker">Rok:
               <select id="finance-year-select"></select>
             </label>
           </div>
 
-          <div class="finance-source-tabs" role="tablist" aria-label="Źródło danych">
-            <button type="button" class="finance-source-tab active" data-finance-tab="colored" role="tab" aria-selected="true">Pola kolorowe</button>
-            <button type="button" class="finance-source-tab" data-finance-tab="journal" role="tab" aria-selected="false">Pola Przychód / Koszt</button>
+          <div id="finance-empty-state" class="panel-card finance-empty-view" style="display:none;">
+            Brak danych
           </div>
 
-          <div class="finance-columns">
-            <section class="finance-column finance-column-colored active" data-finance-panel="colored">
-              <h3 class="finance-column-title">Wyliczenie z kolorowych kwot</h3>
-              <div class="finance-kpis">
-                <div class="finance-kpi"><span>Przychody (żółte)</span><strong id="finance-revenue">0,00 zł</strong></div>
-                <div class="finance-kpi"><span>Koszty (pomarańczowe)</span><strong id="finance-cost">0,00 zł</strong></div>
-                <div class="finance-kpi"><span>Zysk przed podatkiem</span><strong id="finance-profit">0,00 zł</strong></div>
-                <div class="finance-kpi"><span>Podatek</span><strong id="finance-tax">0,00 zł</strong></div>
-                <div class="finance-kpi finance-kpi-net"><span>Zysk po podatku</span><strong id="finance-net">0,00 zł</strong></div>
-              </div>
-              <div class="panel-card">
-                <div class="finance-panel-heading">
-                  <h3>Ostatnie 12 miesięcy</h3>
-                  <span class="finance-legend"><i class="finance-dot revenue"></i> Przychody <i class="finance-dot cost"></i> Koszty</span>
-                </div>
-                <div id="finance-last12-chart" class="finance-bars"></div>
-              </div>
-              <div class="panel-card">
-                <h3>Porównanie miesięcy</h3>
-                <div id="finance-month-compare" class="finance-compare"></div>
-              </div>
-              <div class="finance-panels finance-panels-small">
-                <div class="panel-card">
-                  <h3>Płatności bezgotówkowe</h3>
-                  <div id="finance-payment-share"></div>
-                  <p class="finance-note">Kwota czerwona jest częścią przychodów, nie jest doliczana drugi raz.</p>
-                </div>
-                <div class="panel-card">
-                  <h3>Liczba kosztów pomarańczowych</h3>
-                  <div class="finance-payment-total" id="finance-orange-count">0</div>
-                  <p class="finance-note">Orientacyjna liczba faktur/kosztów. Dwie pozycje ZUS (społeczne i FP) są liczone jako jedno wystąpienie.</p>
-                </div>
-              </div>
-              <div class="panel-card">
-                <h3>Zestawienie roczne – kolorowe kwoty</h3>
-                <div class="table-wrap">
-                  <table class="finance-year-table">
-                    <thead><tr><th>Miesiąc</th><th class="num">Przychód</th><th class="num">Koszt</th><th class="num">Zysk przed podatkiem</th><th class="num">Podatek</th><th class="num">Zysk po podatku</th></tr></thead>
-                    <tbody id="finance-year-colored-body"></tbody>
-                  </table>
-                </div>
-                <div class="yearly-total-banner" id="finance-year-colored-total">Suma roczna: 0,00 zł</div>
-              </div>
-            </section>
+          <div id="finance-year-content" style="display:flex; flex-direction:column; gap:14px;">
+            <div class="finance-source-tabs" role="tablist" aria-label="Źródło danych">
+              <button type="button" class="finance-source-tab active" data-finance-tab="colored" role="tab" aria-selected="true">Z opisu</button>
+              <button type="button" class="finance-source-tab" data-finance-tab="journal" role="tab" aria-selected="false">Całosćiowe</button>
+            </div>
 
-            <section class="finance-column finance-column-journal" data-finance-panel="journal">
-              <h3 class="finance-column-title">Wyliczenie z pól Przychód / Koszt w Dzienniku</h3>
-              <div class="finance-kpis finance-kpis-journal">
-                <div class="finance-kpi"><span>Przychód z pola</span><strong id="finance-journal-revenue">0,00 zł</strong></div>
-                <div class="finance-kpi"><span>Koszt z pola (w tym ZUS)</span><strong id="finance-journal-cost">0,00 zł</strong></div>
-                <div class="finance-kpi"><span>Podatek z pól kolorowych</span><strong id="finance-journal-tax">0,00 zł</strong></div>
-                <div class="finance-kpi finance-kpi-net"><span>Zysk po odjęciu podatku</span><strong id="finance-journal-profit">0,00 zł</strong></div>
-              </div>
-              <div class="panel-card">
-                <div class="finance-panel-heading">
-                  <h3>Ostatnie 12 miesięcy</h3>
-                  <span class="finance-legend"><i class="finance-dot revenue"></i> Przychody <i class="finance-dot cost"></i> Koszty</span>
+            <div class="finance-columns">
+              <section class="finance-column finance-column-colored active" data-finance-panel="colored">
+                <h3 class="finance-column-title">Wyliczenie z opisu</h3>
+                <div class="finance-kpis">
+                  <div class="finance-kpi"><span>Przychody</span><strong id="finance-revenue">0,00 zł</strong></div>
+                  <div class="finance-kpi"><span>Koszty</span><strong id="finance-cost">0,00 zł</strong></div>
+                  <div class="finance-kpi"><span>Zysk przed podatkiem</span><strong id="finance-profit">0,00 zł</strong></div>
+                  <div class="finance-kpi"><span>Podatek</span><strong id="finance-tax">0,00 zł</strong></div>
+                  <div class="finance-kpi finance-kpi-net"><span>Zysk po podatku</span><strong id="finance-net">0,00 zł</strong></div>
                 </div>
-                <div id="finance-last12-journal-chart" class="finance-bars"></div>
-              </div>
-              <div class="panel-card">
-                <h3>Porównanie miesięcy</h3>
-                <div id="finance-month-compare-journal" class="finance-compare"></div>
-              </div>
-              <div class="panel-card">
-                <h3>Zestawienie roczne – pola Przychód / Koszt</h3>
-                <div class="table-wrap">
-                  <table class="finance-year-table">
-                    <thead><tr><th>Miesiąc</th><th class="num">Przychód</th><th class="num">Koszt</th><th class="num">Podatek z pól kolorowych</th><th class="num">Zysk po podatku</th></tr></thead>
-                    <tbody id="finance-year-journal-body"></tbody>
-                  </table>
+                <div class="panel-card">
+                  <div class="finance-panel-heading">
+                    <h3>Przychody i koszty w roku</h3>
+                    <span class="finance-legend"><i class="finance-dot revenue"></i> Przychody <i class="finance-dot cost"></i> Koszty</span>
+                  </div>
+                  <div id="finance-last12-chart" class="finance-bars"></div>
                 </div>
-                <div class="yearly-total-banner" id="finance-year-journal-total">Suma roczna: 0,00 zł</div>
+                <div class="panel-card">
+                  <h3>Porównanie miesięcy</h3>
+                  <div id="finance-month-compare" class="finance-compare"></div>
+                </div>
+                <div class="finance-panels finance-panels-small">
+                  <div class="panel-card">
+                    <h3>Płatności bezgotówkowe</h3>
+                    <div id="finance-payment-share"></div>
+                    <p class="finance-note">Kwota czerwona jest częścią przychodów, nie jest doliczana drugi raz.</p>
+                  </div>
+                  <div class="panel-card">
+                    <h3>Liczba Faktur w całym roku</h3>
+                    <div class="finance-payment-total" id="finance-orange-count">0</div>
+                    <p class="finance-note">Orientacyjna liczba faktur/kosztów.</p>
+                  </div>
+                </div>
+                <div class="panel-card">
+                  <h3>Zestawienie roczne</h3>
+                  <div class="table-wrap">
+                    <table class="finance-year-table">
+                      <thead><tr><th>Miesiąc</th><th class="num">Przychód</th><th class="num">Koszt</th><th class="num">Zysk przed podatkiem</th><th class="num">Podatek</th><th class="num">Zysk po podatku</th></tr></thead>
+                      <tbody id="finance-year-colored-body"></tbody>
+                    </table>
+                  </div>
+                  <div class="yearly-total-banner" id="finance-year-colored-total">Suma roczna: 0,00 zł</div>
+                </div>
+                <div class="panel-card" id="finance-inventory-tax-panel">
+              <div class="finance-panel-heading">
+                <h3>Różnica remanentów i rozliczenie podatku (kwota wolna 30 000 zł)</h3>
               </div>
-            </section>
+              <div id="finance-inventory-tax-box" class="finance-inventory-tax-grid"></div>
+              <p class="finance-note">
+                Różnica remanentów liczona jako remanent roku wybranego minus remanent roku poprzedniego (w zł).
+                Różnica podatku = podatek należny (po korekcie remanentów i kwocie wolnej 30 000,00 zł) minus podatek z wyliczenia rocznego.
+              </p>
+            </div>
+              </section>
+
+              <section class="finance-column finance-column-journal" data-finance-panel="journal">
+                <h3 class="finance-column-title">Wyliczenie całościowe</h3>
+                <div class="finance-kpis finance-kpis-journal">
+                  <div class="finance-kpi"><span>Przychody</span><strong id="finance-journal-revenue">0,00 zł</strong></div>
+                  <div class="finance-kpi"><span>Koszty</span><strong id="finance-journal-cost">0,00 zł</strong></div>
+                  <div class="finance-kpi"><span>Podatek</span><strong id="finance-journal-tax">0,00 zł</strong></div>
+                  <div class="finance-kpi finance-kpi-net"><span>Zysk po podatku</span><strong id="finance-journal-profit">0,00 zł</strong></div>
+                </div>
+                <div class="panel-card">
+                  <div class="finance-panel-heading">
+                    <h3>Przychody i koszty w roku</h3>
+                    <span class="finance-legend"><i class="finance-dot revenue"></i> Przychody <i class="finance-dot cost"></i> Koszty</span>
+                  </div>
+                  <div id="finance-last12-journal-chart" class="finance-bars"></div>
+                </div>
+                <div class="panel-card">
+                  <h3>Porównanie miesięcy</h3>
+                  <div id="finance-month-compare-journal" class="finance-compare"></div>
+                </div>
+                <div class="panel-card">
+                  <h3>Zestawienie roczne – całościowe</h3>
+                  <div class="table-wrap">
+                    <table class="finance-year-table">
+                      <thead><tr><th>Miesiąc</th><th class="num">Przychód</th><th class="num">Koszt</th><th class="num">Podatek</th><th class="num">Zysk po podatku</th></tr></thead>
+                      <tbody id="finance-year-journal-body"></tbody>
+                    </table>
+                  </div>
+                  <div class="yearly-total-banner" id="finance-year-journal-total">Suma roczna: 0,00 zł</div>
+                </div>
+              </section>
+            </div>
+            <p class="finance-note finance-footnote">Analiza nie zmienia wpisów w Dzienniku.</p>
           </div>
-          <p class="finance-note finance-footnote">Analiza nie zmienia wpisów w Dzienniku. Zysk w zestawieniu pól Przychód/Koszt to przychód minus koszt z tych pól minus podatek wyliczony na podstawie kwot kolorowych. ZUS pozostaje kosztem ujętym w danych źródłowych i nie jest odejmowany ponownie.</p>
         </div>
       </section>
 
@@ -398,7 +414,7 @@
             </div>
 
             <div class="summary-box" style="justify-content:flex-end; flex-wrap:wrap;">
-              <div id="wycena-sum-brutto" style="font-weight:700; color:#34495e;">WARTOŚĆ OFERTY (BRUTTO): 0.00 zł</div>
+              <div id="wycena-sum-brutto" style="font-weight:700; color:#4072a3;">WARTOŚĆ OFERTY (BRUTTO): 0.00 zł</div>
               <div id="wycena-sum-tax" style="font-weight:700; color:#e74c3c;">PODATEK: 0.00 zł</div>
               <div id="wycena-sum-health" style="font-weight:700; color:#c0392b;">SKŁADKA ZDROWOTNA: 0.00 zł</div>
               <div id="wycena-sum-net" style="font-weight:700; color:#27ae60; font-size:16px;">ZYSK NETTO: 0.00 zł</div>
@@ -428,7 +444,17 @@
         <div class="panel-card" style="height: 100%;">
           <div class="row-gap" style="justify-content: space-between;">
             <button type="button" class="btn btn-success" id="btn-add-note">➕ Nowa Notatka</button>
-            <input type="search" id="note-search" placeholder="🔍 Szukaj w notatkach..." style="min-width: 240px;" />
+            <div class="row-gap">
+              <select id="note-category-filter" aria-label="Filtr kategorii notatek">
+                <option value="">Wszystkie kategorie</option>
+                <option value="Ogólne">Ogólne</option>
+                <option value="Dokumentacja">Dokumentacja</option>
+                <option value="Rozliczenia">Rozliczenia</option>
+                <option value="Sprzęt">Sprzęt</option>
+                <option value="Klient">Klient</option>
+              </select>
+              <input type="search" id="note-search" placeholder="🔍 Szukaj w notatkach..." style="min-width: 240px;" />
+            </div>
           </div>
           <div id="notes-list" style="display:flex; flex-direction:column; gap:10px; overflow-y:auto; flex:1;"></div>
         </div>
@@ -505,7 +531,7 @@
           </div>
         </div>
       </section>
-      <footer class="app-footer"><span id="app-version">Moje Biuro</span><span></span></footer>
+      <footer class="app-footer"><span id="app-version">Moje Biuro</span></footer>
     </main>
   </div>
 
@@ -654,16 +680,16 @@
         <input type="number" id="inv-price" step="0.01" min="0" value="0" />
 
         <label>Ilość:</label>
-        <input type="number" id="inv-qty" step="0.001" min="0" value="0" />
+        <input type="number" id="inv-qty" step="1" min="0" value="0" />
 
         <label>Wartość razem:</label>
         <strong id="inv-calc-value">0.00 zł</strong>
 
         <label>Stan rzeczywisty:</label>
-        <input type="number" id="inv-actual" step="0.001" min="0" value="0" />
+        <input type="number" id="inv-actual" step="1" min="0" value="0" />
 
         <label>Nadwyżka/Brak:</label>
-        <strong id="inv-calc-diff">0.000</strong>
+        <strong id="inv-calc-diff">0</strong>
       </div>
 
       <div class="row-gap" style="justify-content: flex-end;">
@@ -700,7 +726,7 @@
         <input type="number" id="wycena-item-sale" step="0.01" min="0" value="0" />
 
         <label>Ilość:</label>
-        <input type="number" id="wycena-item-qty" step="0.01" min="0" value="1" />
+        <input type="number" id="wycena-item-qty" step="1" min="0" value="1" />
 
         <label>Wartość całkowita:</label>
         <strong id="wycena-item-total">0.00 zł</strong>
@@ -720,6 +746,21 @@
       <div class="form-grid">
         <label>Tytuł:</label>
         <input type="text" id="note-title" placeholder="Tytuł notatki..." />
+
+        <label>Kategoria:</label>
+        <div>
+          <input type="text" id="note-category" list="note-category-options" value="Ogólne" placeholder="Wybierz lub wpisz kategorię..." />
+          <datalist id="note-category-options">
+            <option value="Ogólne"></option>
+            <option value="Dokumentacja"></option>
+            <option value="Rozliczenia"></option>
+            <option value="Sprzęt"></option>
+            <option value="Klient"></option>
+          </datalist>
+        </div>
+
+        <label>Przypnij na górze:</label>
+        <input type="checkbox" id="note-pinned" style="width:18px; height:18px;" />
 
         <label>Pilne:</label>
         <input type="checkbox" id="note-urgent" style="width:18px; height:18px;" />

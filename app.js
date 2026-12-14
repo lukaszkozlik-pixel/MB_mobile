@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.1.5';
+const APP_VERSION = '4.2.0';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -269,27 +269,6 @@ async function renderCalendar() {
     grid.appendChild(btn);
   }
 }
-async function refreshYearlyReport() {
-  const year = document.getElementById('dziennik-year-select').value;
-  const rows = await DB.getYearlyReport(year);
-  const tbody = document.getElementById('yearly-summary-body');
-  tbody.innerHTML = '';
-  let totalProfit = 0;
-
-  for (const r of rows) {
-    totalProfit += r.profit;
-    const tr = document.createElement('tr');
-    tr.innerHTML = `
-      <td>${r.month}</td>
-      <td class="num">${r.revenue.toFixed(2)}</td>
-      <td class="num">${r.cost.toFixed(2)}</td>
-      <td class="num" style="color:${r.profit < 0 ? '#e74c3c' : '#2c3e50'}; font-weight:600;">${r.profit.toFixed(2)} zł</td>
-    `;
-    tbody.appendChild(tr);
-  }
-
-  document.getElementById('yearly-total-label').textContent = `Suma roczna (${year}): ${totalProfit.toFixed(2)} zł`;
-}
 
 async function loadEntriesTable() {
   const searchQ = document.getElementById('dziennik-search').value.trim();
@@ -347,7 +326,7 @@ async function refreshDziennik() {
   if (todayButton) todayButton.hidden = selectedDate === todayISO();
   await renderCalendar();
   await loadEntriesTable();
-  await refreshYearlyReport();
+
 }
 
 function normalizeHexColor(cssColor) {
@@ -472,10 +451,76 @@ async function refreshFinanse() {
   const taxRateRaw = parseFloat(await DB.getSetting('tax_level', '12'));
   const taxRate = Number.isFinite(taxRateRaw) ? taxRateRaw / 100 : 0.12;
   const yearlyRows = await DB.getTransactionsForYear(year);
+
+  const emptyEl = document.getElementById('finance-empty-state');
+  const contentEl = document.getElementById('finance-year-content');
+  if (yearlyRows.length === 0) {
+    if (emptyEl) emptyEl.style.display = 'flex';
+    if (contentEl) contentEl.style.display = 'none';
+    return;
+  }
+  if (emptyEl) emptyEl.style.display = 'none';
+  if (contentEl) contentEl.style.display = 'flex';
+
   const yearlyTotals = summarizeFinanceRows(yearlyRows);
   const yearlyProfit = yearlyTotals.revenue - yearlyTotals.cost;
   const yearlyTax = yearlyProfit > 0 ? yearlyProfit * taxRate : 0;
   const journalProfit = yearlyTotals.journalRevenue - yearlyTotals.journalCost - yearlyTax;
+
+  const [currInvItems, prevInvItems] = await Promise.all([
+    DB.getInventoryItems(year),
+    DB.getInventoryItems(year - 1)
+  ]);
+  const currInvTotal = sumInventoryValue(currInvItems);
+  const prevInvTotal = sumInventoryValue(prevInvItems);
+  const invDiff = currInvTotal - prevInvTotal;
+
+  const taxFreeAmount = 30000;
+  const adjustedIncome = yearlyProfit + invDiff;
+  const taxableBase = Math.max(0, adjustedIncome - taxFreeAmount);
+  const dueTax = taxableBase * taxRate;
+  const taxDiff = dueTax - yearlyTax;
+
+  const invTaxBox = document.getElementById('finance-inventory-tax-box');
+  if (invTaxBox) {
+    const diffClass = taxDiff > 0 ? 'negative' : taxDiff < 0 ? 'positive' : '';
+    const diffLabel = taxDiff > 0
+      ? `Do dopłaty: +${financeMoney(taxDiff)}`
+      : taxDiff < 0
+        ? `Nadpłata / różnica na plus: ${financeMoney(taxDiff)}`
+        : `Brak różnicy: ${financeMoney(0)}`;
+
+    invTaxBox.innerHTML = `
+      <div class="finance-inventory-tax-item">
+        <span>Remanent ${year - 1}</span>
+        <strong>${financeMoney(prevInvTotal)}</strong>
+      </div>
+      <div class="finance-inventory-tax-item">
+        <span>Remanent ${year}</span>
+        <strong>${financeMoney(currInvTotal)}</strong>
+      </div>
+      <div class="finance-inventory-tax-item">
+        <span>Różnica remanentów (${year} − ${year - 1})</span>
+        <strong class="${invDiff >= 0 ? 'positive' : 'negative'}">${invDiff >= 0 ? '+' : ''}${financeMoney(invDiff)}</strong>
+      </div>
+      <div class="finance-inventory-tax-item">
+        <span>Podstawa po kwocie wolnej (30 000,00 zł)</span>
+        <strong>${financeMoney(taxableBase)}</strong>
+      </div>
+      <div class="finance-inventory-tax-item">
+        <span>Podatek zapłacony / z wyliczenia</span>
+        <strong>${financeMoney(yearlyTax)}</strong>
+      </div>
+      <div class="finance-inventory-tax-item">
+        <span>Podatek należny</span>
+        <strong>${financeMoney(dueTax)}</strong>
+      </div>
+      <div class="finance-inventory-tax-item finance-inventory-tax-highlight">
+        <span>Różnica podatku (należny − zapłacony)</span>
+        <strong class="${diffClass}">${diffLabel}</strong>
+      </div>
+    `;
+  }
 
   document.getElementById('finance-revenue').textContent = financeMoney(yearlyTotals.revenue);
   document.getElementById('finance-cost').textContent = financeMoney(yearlyTotals.cost);
@@ -510,37 +555,41 @@ async function refreshFinanse() {
     journalTr.innerHTML = `<td>${financeMonthLabel(key)}</td><td class="num">${financeMoney(values.journalRevenue)}</td><td class="num">${financeMoney(values.journalCost)}</td><td class="num">${financeMoney(coloredTax)}</td><td class="num">${financeMoney(journalNet)}</td>`;
     journalYearBody.appendChild(journalTr);
   }
-  document.getElementById('finance-year-colored-total').textContent =
-    `Suma roczna: przychód ${financeMoney(yearlyTotals.revenue)} · koszt ${financeMoney(yearlyTotals.cost)} · zysk przed podatkiem ${financeMoney(yearlyProfit)} · podatek ${financeMoney(yearlyTax)} · zysk po podatku ${financeMoney(yearlyProfit - yearlyTax)}`;
-  document.getElementById('finance-year-journal-total').textContent =
-    `Suma roczna: przychód ${financeMoney(yearlyTotals.journalRevenue)} · koszt ${financeMoney(yearlyTotals.journalCost)} · podatek z pól kolorowych ${financeMoney(yearlyTax)} · zysk po podatku ${financeMoney(journalProfit)}`;
 
-  const now = new Date();
-  const last12 = [];
-  for (let i = 11; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    const values = await getFinanceMonth(key);
-    const coloredProfit = values.revenue - values.cost;
-    const coloredTax = coloredProfit > 0 ? coloredProfit * taxRate : 0;
-    last12.push({ month: key, ...values, coloredTax, journalNet: values.journalRevenue - values.journalCost - coloredTax });
-  }
-  const maxValue = Math.max(1, ...last12.flatMap(x => [x.revenue, x.cost]));
+  const oficialSummary = [
+    `przychód ${financeMoney(yearlyTotals.revenue)}`,
+    `koszt ${financeMoney(yearlyTotals.cost)}`,
+    `zysk przed podatkiem ${financeMoney(yearlyProfit)}`,
+    `podatek ${financeMoney(yearlyTax)}`,
+    `zysk ${financeMoney(yearlyProfit - yearlyTax)}`
+  ];
+  document.getElementById('finance-year-colored-total').textContent = oficialSummary.join('\n\n');
+
+  const nonOficialSummary = [
+    `przychód ${financeMoney(yearlyTotals.journalRevenue)}`,
+    `koszt ${financeMoney(yearlyTotals.journalCost)}`,
+    `podatek ${financeMoney(yearlyTax)}`,
+    `zysk ${financeMoney(journalProfit)}`
+  ];
+  document.getElementById('finance-year-journal-total').textContent = nonOficialSummary.join('\n\n');
+
+  const maxValue = Math.max(1, ...monthly.flatMap(x => [x.revenue, x.cost]));
   const chart = document.getElementById('finance-last12-chart');
-  chart.innerHTML = last12.map(item => {
+  chart.innerHTML = monthly.map(item => {
     const revW = Math.max(0, item.revenue / maxValue * 100);
     const costW = Math.max(0, item.cost / maxValue * 100);
-    return `<div class="finance-bar-row"><span class="finance-bar-label">${financeMonthLabel(item.month)} '${item.month.slice(2,4)}</span><div class="finance-bar-track"><div class="finance-bar revenue" style="width:${revW}%"></div><div class="finance-bar cost" style="width:${costW}%"></div></div><span class="finance-bar-value">${financeMoney(item.revenue - item.cost - item.coloredTax)}</span></div>`;
+    return `<div class="finance-bar-row"><span class="finance-bar-label">${financeMonthLabel(item.month)}</span><div class="finance-bar-track"><div class="finance-bar revenue" style="width:${revW}%"></div><div class="finance-bar cost" style="width:${costW}%"></div></div><span class="finance-bar-value">${financeMoney(item.net)}</span></div>`;
   }).join('');
 
-  const journalMaxValue = Math.max(1, ...last12.flatMap(x => [x.journalRevenue, x.journalCost]));
+  const journalMaxValue = Math.max(1, ...monthly.flatMap(x => [x.journalRevenue, x.journalCost]));
   const journalChart = document.getElementById('finance-last12-journal-chart');
-  journalChart.innerHTML = last12.map(item => {
+  journalChart.innerHTML = monthly.map(item => {
     const revW = Math.max(0, item.journalRevenue / journalMaxValue * 100);
     const costW = Math.max(0, item.journalCost / journalMaxValue * 100);
-    return `<div class="finance-bar-row"><span class="finance-bar-label">${financeMonthLabel(item.month)} '${item.month.slice(2,4)}</span><div class="finance-bar-track"><div class="finance-bar revenue" style="width:${revW}%"></div><div class="finance-bar cost" style="width:${costW}%"></div></div><span class="finance-bar-value">${financeMoney(item.journalNet)}</span></div>`;
+    return `<div class="finance-bar-row"><span class="finance-bar-label">${financeMonthLabel(item.month)}</span><div class="finance-bar-track"><div class="finance-bar revenue" style="width:${revW}%"></div><div class="finance-bar cost" style="width:${costW}%"></div></div><span class="finance-bar-value">${financeMoney(item.journalNet)}</span></div>`;
   }).join('');
 
+  const now = new Date();
   const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
@@ -560,12 +609,11 @@ async function refreshFinanse() {
   const previousColoredProfit = previous.revenue - previous.cost;
   const currentColoredTax = currentColoredProfit > 0 ? currentColoredProfit * taxRate : 0;
   const previousColoredTax = previousColoredProfit > 0 ? previousColoredProfit * taxRate : 0;
-  renderMonthCompare('finance-month-compare', currentColoredProfit - currentColoredTax, previousColoredProfit - previousColoredTax, 'kolorowe kwoty – po podatku');
+  renderMonthCompare('finance-month-compare', currentColoredProfit - currentColoredTax, previousColoredProfit - previousColoredTax, `po odjęciu podatku`);
   renderMonthCompare(
     'finance-month-compare-journal',
     current.journalRevenue - current.journalCost - currentColoredTax,
-    previous.journalRevenue - previous.journalCost - previousColoredTax,
-    'pola Dziennika – po podatku z pól kolorowych'
+    previous.journalRevenue - previous.journalCost - previousColoredTax, `po odjęciu podatku`
   );
 
   const cardShare = yearlyTotals.revenue > 0 ? yearlyTotals.card / yearlyTotals.revenue * 100 : 0;
@@ -573,6 +621,18 @@ async function refreshFinanse() {
     <div class="finance-payment-total">${financeMoney(yearlyTotals.card)}</div>
     <div class="finance-payment-track"><div style="width:${Math.min(100, Math.max(0, cardShare))}%"></div></div>
     <div class="finance-payment-caption">${cardShare.toFixed(1).replace('.', ',')}% przychodów oznaczonych jako karta/BLIK</div>`;
+}
+
+function sumInventoryValue(items) {
+  if (!Array.isArray(items) || !items.length) return 0;
+  return items.reduce((sum, item) => {
+    if (item && item.value !== undefined && item.value !== null && item.value !== '') {
+      return sum + (Number(item.value) || 0);
+    }
+    const qty = Number(item?.quantity) || 0;
+    const price = Number(item?.purchase_price) || 0;
+    return sum + qty * price;
+  }, 0);
 }
 
 function debounce(fn, delay = 250) {
@@ -676,7 +736,16 @@ function saveEditorSelection() {
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0) return;
   const range = selection.getRangeAt(0);
-  if (entryEditor.contains(range.commonAncestorContainer)) savedEditorRange = range.cloneRange();
+  let container = range.commonAncestorContainer;
+  if (!container) return;
+  if (!(container instanceof Node)) {
+    container = range.startContainer;
+  }
+  if (!(container instanceof Node)) return;
+  const targetNode = container.nodeType === Node.TEXT_NODE ? container.parentNode : container;
+  if (targetNode && entryEditor.contains(targetNode)) {
+    savedEditorRange = range.cloneRange();
+  }
 }
 
 function restoreEditorSelection() {
@@ -2050,6 +2119,8 @@ function openNoteModal(note = null) {
   document.getElementById('note-modal-title').textContent = note && note.id ? 'Edytuj notatkę' : 'Nowa notatka';
   document.getElementById('note-id').value = note && note.id ? note.id : '';
   document.getElementById('note-title').value = note ? (note.title || '') : '';
+  document.getElementById('note-category').value = note ? (note.category || 'Ogólne') : 'Ogólne';
+  document.getElementById('note-pinned').checked = note ? Boolean(note.pinned) : false;
   document.getElementById('note-urgent').checked = note ? Boolean(note.urgent) : false;
   document.getElementById('note-content').value = note ? (note.content || '') : '';
   noteDraftPhotos = note && Array.isArray(note.photos) ? note.photos.map(normalizeNotePhoto).filter(Boolean) : [];
@@ -2081,6 +2152,8 @@ document.getElementById('btn-save-note').addEventListener('click', async () => {
   const id = document.getElementById('note-id').value;
   const payload = {
     title: document.getElementById('note-title').value.trim() || 'Bez tytułu',
+    category: document.getElementById('note-category').value.trim() || 'Ogólne',
+    pinned: document.getElementById('note-pinned').checked,
     urgent: document.getElementById('note-urgent').checked,
     content: document.getElementById('note-content').value.trim(),
     photos: noteDraftPhotos
@@ -2099,6 +2172,45 @@ let notePhotoPinchStartDistance = 0;
 let notePhotoPinchStartZoom = 1;
 let notePhotoLastPointer = null;
 let notePhotoSwipeStart = null;
+
+const DEFAULT_NOTE_CATEGORIES = ['Ogólne', 'Dokumentacja', 'Rozliczenia', 'Sprzęt', 'Klient'];
+
+function syncNoteCategoriesUI(notes = [], preferredFilter = null) {
+  const filterSelect = document.getElementById('note-category-filter');
+  const datalist = document.getElementById('note-category-options');
+
+  const categories = [...DEFAULT_NOTE_CATEGORIES];
+  const seen = new Set(categories.map((c) => c.toLowerCase()));
+
+  for (const n of notes) {
+    const cat = String(n.category || '').trim();
+    if (!cat) continue;
+    const key = cat.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      categories.push(cat);
+    }
+  }
+
+  if (datalist) {
+    datalist.innerHTML = categories
+      .map((cat) => `<option value="${escapeHtml(cat)}"></option>`)
+      .join('');
+  }
+
+  if (filterSelect) {
+    const previousValue = preferredFilter !== null ? preferredFilter : filterSelect.value;
+    const prevLower = String(previousValue || '').trim().toLowerCase();
+    const matchedOption = categories.find((c) => c.toLowerCase() === prevLower);
+
+    filterSelect.innerHTML = [
+      '<option value="">Wszystkie kategorie</option>',
+      ...categories.map((cat) => `<option value="${escapeHtml(cat)}">${escapeHtml(cat)}</option>`)
+    ].join('');
+
+    filterSelect.value = matchedOption || '';
+  }
+}
 
 function resetNotePhotoZoom() {
   notePhotoZoom = 1;
@@ -2217,9 +2329,25 @@ document.addEventListener('keydown', (event) => {
 });
 
 async function loadNotes() {
+  const filterEl = document.getElementById('note-category-filter');
   const q = (document.getElementById('note-search').value || '').trim().toLowerCase();
   const list = await DB.getAllNotes();
-  const filtered = q ? list.filter((n) => `${n.title || ''} ${n.content || ''}`.toLowerCase().includes(q)) : list;
+  syncNoteCategoriesUI(list, filterEl ? filterEl.value : '');
+  const catFilter = (filterEl?.value || '').trim().toLowerCase();
+
+  const filtered = list
+    .filter((n) => {
+      const cat = String(n.category || 'Ogólne').toLowerCase();
+      if (catFilter && cat !== catFilter) return false;
+      if (!q) return true;
+      return `${n.title || ''} ${n.content || ''} ${n.category || ''}`.toLowerCase().includes(q);
+    })
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      return (a.order ?? 0) - (b.order ?? 0) || b.id - a.id;
+    });
+
   const container = document.getElementById('notes-list');
   container.innerHTML = '';
   if (!filtered.length) {
@@ -2228,19 +2356,29 @@ async function loadNotes() {
   }
   for (const n of filtered) {
     const photos = Array.isArray(n.photos) ? n.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+    const categoryLabel = escapeHtml(n.category || 'Ogólne');
     const div = document.createElement('div');
-    div.className = `note-card ${n.urgent ? 'urgent' : ''}`;
+    div.className = `note-card ${n.urgent ? 'urgent' : ''} ${n.pinned ? 'pinned' : ''}`;
     div.innerHTML = `
       <div class="row-gap" style="justify-content:space-between; margin-bottom:6px;">
-        <strong>${n.urgent ? '🔥 ' : ''}${escapeHtml(n.title)}</strong>
+        <div class="row-gap" style="gap:6px;">
+          ${n.pinned ? '<span class="note-badge note-badge-pin">📌 Przypięta</span>' : ''}
+          <strong>${n.urgent ? '🔥 ' : ''}${escapeHtml(n.title)}</strong>
+          <span class="note-badge note-badge-cat">${categoryLabel}</span>
+        </div>
         <small style="color:#7f8c8d;">${escapeHtml((n.created_at || '').slice(0, 16).replace('T', ' '))}</small>
       </div>
       <div style="white-space:pre-wrap; font-size:13.5px; margin-bottom:8px;">${escapeHtml(n.content)}</div>
       ${photos.length ? `<div class="note-gallery" aria-label="Zdjęcia w notatce">${photos.map((p, i) => `<button type="button" class="note-gallery-item" data-photo-index="${i}" aria-label="Otwórz zdjęcie ${i + 1}"><img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" loading="lazy"></button>`).join('')}</div>` : ''}
       <div class="row-gap">
-        <button class="btn btn-neutral btn-sm btn-edit-note">Edytuj</button>
-        <button class="btn btn-danger btn-sm btn-del-note">Usuń</button>
+        <button type="button" class="btn btn-neutral btn-sm btn-pin-note">${n.pinned ? '📌 Odepnij' : '📌 Przypnij'}</button>
+        <button type="button" class="btn btn-neutral btn-sm btn-edit-note">Edytuj</button>
+        <button type="button" class="btn btn-danger btn-sm btn-del-note">Usuń</button>
       </div>`;
+    div.querySelector('.btn-pin-note').addEventListener('click', async () => {
+      await DB.updateNote(n.id, { ...n, pinned: !n.pinned });
+      loadNotes();
+    });
     div.querySelector('.btn-edit-note').addEventListener('click', () => openNoteModal(n));
     div.querySelector('.btn-del-note').addEventListener('click', async () => {
       if (confirm('Usunąć tę notatkę?')) {
@@ -2801,6 +2939,7 @@ document.getElementById('btn-clear-search').addEventListener('click', () => {
 
 document.getElementById('remanent-search').addEventListener('input', debouncedLoadRemanent);
 document.getElementById('note-search').addEventListener('input', debouncedLoadNotes);
+document.getElementById('note-category-filter')?.addEventListener('change', loadNotes);
 
 document.getElementById('btn-monthly-report').addEventListener('click', () => generateReport(false));
 document.getElementById('btn-yearly-report').addEventListener('click', () => generateReport(true));
@@ -2861,7 +3000,7 @@ attachDaySwipe(document.querySelector('#view-wizyty .visits-day-panel'), () => v
 
 async function init() {
   const currY = new Date().getFullYear();
-  const dzYearSel = document.getElementById('dziennik-year-select');
+  //const dzYearSel = document.getElementById('dziennik-year-select');
   const remYearSel = document.getElementById('remanent-year-select');
   const financeYearSel = document.getElementById('finance-year-select');
   const financeTabs = Array.from(document.querySelectorAll('[data-finance-tab]'));
@@ -2883,12 +3022,12 @@ async function init() {
     const opt2 = new Option(String(y), String(y));
     const opt3 = new Option(String(y), String(y));
     if (y === currY) { opt1.selected = true; opt2.selected = true; opt3.selected = true; }
-    dzYearSel.add(opt1);
+    //dzYearSel.add(opt1);
     remYearSel.add(opt2);
     financeYearSel.add(opt3);
   }
 
-  dzYearSel.addEventListener('change', refreshYearlyReport);
+  //dzYearSel.addEventListener('change', refreshYearlyReport);
   financeYearSel.addEventListener('change', refreshFinanse);
   remYearSel.addEventListener('change', loadRemanent);
 

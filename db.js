@@ -509,6 +509,8 @@ export const DB = {
       created_at: note.created_at || new Date().toISOString(),
       order: 0,
       title: note.title || 'Bez tytułu',
+      category: String(note.category || 'Ogólne').trim() || 'Ogólne',
+      pinned: Boolean(note.pinned),
       content: note.content || '',
       urgent: Boolean(note.urgent),
       photos: Array.isArray(note.photos) ? note.photos : []
@@ -533,6 +535,8 @@ export const DB = {
     const updated = {
       ...existing,
       title: note.title || 'Bez tytułu',
+      category: note.category !== undefined ? (String(note.category || '').trim() || 'Ogólne') : (existing.category || 'Ogólne'),
+      pinned: note.pinned !== undefined ? Boolean(note.pinned) : Boolean(existing.pinned),
       content: note.content || '',
       urgent: Boolean(note.urgent),
       photos: note.photos !== undefined ? note.photos : (existing.photos || [])

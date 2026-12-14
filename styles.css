@@ -832,9 +832,17 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
 .editor-color-control { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border: 1px solid #ced4da; border-radius: 4px; background: #fff; font-size: 12px; font-weight: 700; }
 .editor-color-control input[type="color"] { width: 30px; height: 28px; padding: 1px; border: 0; background: transparent; cursor: pointer; }
 @media (max-width: 600px) { .editor-toolbar { margin-bottom: 18px; gap: 7px; } .rich-editor { min-height: 180px; } }
-\n\n/* Wersja aplikacji i pomoc w ustawieniach */\n.app-footer { display:flex; justify-content:center; align-items:center; gap:8px; padding:10px 4px 2px; color:#7f8c8d; font-size:11px; }\n.settings-help { color:#65727c; font-size:12px; line-height:1.45; margin:0 0 4px; }\n.settings-divider { border:0; border-top:1px solid #e1e6ea; margin:6px 0; }\n#btn-toggle-journal-cal { align-self:stretch; }\n@media (min-width:961px) { .visits-layout > .panel-card:first-child .visit-cell { min-height:48px; } }\n@media (max-width:960px) {\n  #view-dziennik .cal-day { min-height:44px; }\n  #view-dziennik .cal-grid { gap:4px; }\n  .app-footer { padding-bottom:12px; }\n}\n
+/* Wersja aplikacji i pomoc w ustawieniach */
+.app-footer { display:flex; justify-content:center; align-items:center; gap:8px; padding:10px 4px 2px; color:#7f8c8d; font-size:11px; }
+.settings-help { color:#65727c; font-size:12px; line-height:1.45; margin:0 0 4px; }
+.settings-divider { border:0; border-top:1px solid #e1e6ea; margin:6px 0; }
+#btn-toggle-journal-cal { align-self:stretch; }
+@media (min-width:961px) { .visits-layout > .panel-card:first-child .visit-cell { min-height:48px; } }
+@media (max-width:960px) { #view-dziennik .cal-day { min-height:44px; }
+#view-dziennik .cal-grid { gap:4px; }
+.app-footer { padding-bottom:12px; }}
 /* Stopka pozostaje w normalnym przepływie strony. Na telefonie można do niej
-   przewinąć bez nakładania jej na przyciski i treść ustawień. */
+przewinąć bez nakładania jej na przyciski i treść ustawień. */
 @media (max-width: 960px) {
   .main-content { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
   .app-footer {
@@ -903,6 +911,13 @@ tr.zero-stock { background: #ffcfcd !important; font-weight: 600; }
 .visit-cell.today.selected {
   background-color: rgba(230, 126, 34, 0.26);
   border-color: rgba(230, 126, 34, 0.78);
+}
+
+#finance-year-colored-total,
+#finance-year-journal-total {
+  white-space: pre-line;
+  text-align: left;
+  padding-left: 10px;
 }
 
 /* Ciemny motyw */
@@ -1195,3 +1210,141 @@ html.dark-theme .finance-delta.negative { color:#ffaaa2; background:#3a2425; }
 html.dark-theme #view-finanse .finance-source-tabs { background:#18232d; }
 html.dark-theme #view-finanse .finance-source-tab { background:#202b36; color:#e5eaf0; border-color:#40515f; }
 html.dark-theme #view-finanse .finance-source-tab.active { background:#247cba; border-color:#247cba; color:#fff; }
+
+.finance-inventory-tax-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.finance-inventory-tax-item {
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid #dce2e7;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.finance-inventory-tax-item span {
+  font-size: 12px;
+  color: #64748b;
+}
+.finance-inventory-tax-item strong {
+  font-size: 14px;
+  color: #1e293b;
+}
+.finance-inventory-tax-item strong.positive {
+  color: #1e8449;
+}
+.finance-inventory-tax-item strong.negative {
+  color: #c0392b;
+}
+.finance-inventory-tax-highlight {
+  grid-column: span 2;
+  background: #eef6fc;
+  border-color: #b8d4ea;
+}
+html.dark-theme .finance-inventory-tax-item {
+  background: #232f3b;
+  border-color: #394957;
+}
+html.dark-theme .finance-inventory-tax-item span {
+  color: #9aa8b5;
+}
+html.dark-theme .finance-inventory-tax-item strong {
+  color: #e5eaf0;
+}
+html.dark-theme .finance-inventory-tax-item strong.positive {
+  color: #58d68d;
+}
+html.dark-theme .finance-inventory-tax-item strong.negative {
+  color: #ec7063;
+}
+html.dark-theme .finance-inventory-tax-highlight {
+  background: #24384a;
+  border-color: #3e5c76;
+}
+@media (max-width: 640px) {
+  .finance-inventory-tax-highlight {
+    grid-column: auto;
+  }
+}
+
+.finance-empty-view {
+  padding: 48px 20px;
+  text-align: center;
+  align-items: center;
+  justify-content: center;
+  color: #71808b;
+  font-size: 15px;
+  font-weight: 700;
+}
+html.dark-theme .finance-empty-view {
+  color: #9aa8b5;
+}
+
+.note-card.pinned {
+  border-top: 2px solid #f39c12;
+  background: #fffdf5;
+}
+.note-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.note-badge-cat {
+  background: #eaf2f8;
+  color: #2c3e50;
+}
+.note-badge-pin {
+  background: #fef5e7;
+  color: #b9770e;
+}
+html.dark-theme .note-card.pinned {
+  background: #333024 !important;
+  border-top-color: #f5b041;
+}
+html.dark-theme .note-badge-cat {
+  background: #374958;
+  color: #e5eaf0;
+}
+html.dark-theme .note-badge-pin {
+  background: #4e3d21;
+  color: #ffd58a;
+}
+
+/* Desktop: stopka na dole przewijalnej treści, widoczna w każdym widoku */
+@media (min-width: 961px) {
+  .main-content {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .view-section {
+    height: auto;
+    min-height: 0;
+    flex: 1 0 auto;
+  }
+
+  .dziennik-grid,
+  .visits-layout {
+    height: auto;
+    min-height: calc(100vh - 84px);
+  }
+
+  .visits-day-panel .timeline-scroll {
+    max-height: calc(100vh - 230px);
+    min-height: 360px;
+  }
+
+  .app-footer {
+    margin-top: auto;
+    flex-shrink: 0;
+    width: 100%;
+    text-align: center;
+  }
+}
