@@ -339,6 +339,32 @@ export const DB = {
     return map;
   },
 
+  async getTransactionsForMonth(yearMonth) {
+    if (!yearMonth) return [];
+    const db = await openDB();
+    const tx = db.transaction('transactions', 'readonly');
+    const idx = tx.objectStore('transactions').index('date');
+    const range = IDBKeyRange.bound(`${yearMonth}-00`, `${yearMonth}-99`);
+    const rows = [];
+    await iterateCursor(idx, range, (r) => {
+      if (!/^RAPORT (?:MIESIĘCZNY|ROCZNY):/i.test(String(r.address || ''))) rows.push(r);
+    });
+    return rows;
+  },
+
+  async getTransactionsForYear(year) {
+    const yStr = String(year);
+    const db = await openDB();
+    const tx = db.transaction('transactions', 'readonly');
+    const idx = tx.objectStore('transactions').index('date');
+    const range = IDBKeyRange.bound(`${yStr}-00-00`, `${yStr}-99-99`);
+    const rows = [];
+    await iterateCursor(idx, range, (r) => {
+      if (!/^RAPORT (?:MIESIĘCZNY|ROCZNY):/i.test(String(r.address || ''))) rows.push(r);
+    });
+    return rows;
+  },
+
   async getAllDescriptionsForMonth(yearMonth) {
     if (!yearMonth) return [];
     const db = await openDB();

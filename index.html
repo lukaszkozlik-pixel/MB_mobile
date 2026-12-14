@@ -62,6 +62,7 @@
       <div class="sidebar-title">MOJE BIURO</div>
       <button class="menu-btn active" data-view="wizyty">📅 Kalendarz / Wizyty</button>
       <button class="menu-btn" data-view="dziennik">📝 Dziennik Prac</button>
+      <button class="menu-btn" data-view="finanse">💰 Finanse</button>
       <button class="menu-btn" data-view="remanent">📦 Remanent</button>
       <button class="menu-btn" data-view="wyceny">💼 Wyceny</button>
       <button class="menu-btn" data-view="notatki">🗒️ Notatki</button>
@@ -169,6 +170,104 @@
               Suma roczna: 0.00 zł
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ==================== FINANSE ==================== -->
+      <section id="view-finanse" class="view-section">
+        <div class="finance-layout">
+          <div class="finance-header panel-card">
+            <div>
+              <h2>Finanse</h2>
+              <p class="finance-subtitle">Dwa niezależne zestawienia: kwoty oznaczone kolorami oraz liczbowe pola Przychód/Koszt.</p>
+            </div>
+            <label class="finance-year-picker">Rok:
+              <select id="finance-year-select"></select>
+            </label>
+          </div>
+
+          <div class="finance-source-tabs" role="tablist" aria-label="Źródło danych">
+            <button type="button" class="finance-source-tab active" data-finance-tab="colored" role="tab" aria-selected="true">Pola kolorowe</button>
+            <button type="button" class="finance-source-tab" data-finance-tab="journal" role="tab" aria-selected="false">Pola Przychód / Koszt</button>
+          </div>
+
+          <div class="finance-columns">
+            <section class="finance-column finance-column-colored active" data-finance-panel="colored">
+              <h3 class="finance-column-title">Wyliczenie z kolorowych kwot</h3>
+              <div class="finance-kpis">
+                <div class="finance-kpi"><span>Przychody (żółte)</span><strong id="finance-revenue">0,00 zł</strong></div>
+                <div class="finance-kpi"><span>Koszty (pomarańczowe)</span><strong id="finance-cost">0,00 zł</strong></div>
+                <div class="finance-kpi"><span>Zysk przed podatkiem</span><strong id="finance-profit">0,00 zł</strong></div>
+                <div class="finance-kpi"><span>Podatek</span><strong id="finance-tax">0,00 zł</strong></div>
+                <div class="finance-kpi finance-kpi-net"><span>Zysk po podatku</span><strong id="finance-net">0,00 zł</strong></div>
+              </div>
+              <div class="panel-card">
+                <div class="finance-panel-heading">
+                  <h3>Ostatnie 12 miesięcy</h3>
+                  <span class="finance-legend"><i class="finance-dot revenue"></i> Przychody <i class="finance-dot cost"></i> Koszty</span>
+                </div>
+                <div id="finance-last12-chart" class="finance-bars"></div>
+              </div>
+              <div class="panel-card">
+                <h3>Porównanie miesięcy</h3>
+                <div id="finance-month-compare" class="finance-compare"></div>
+              </div>
+              <div class="finance-panels finance-panels-small">
+                <div class="panel-card">
+                  <h3>Płatności bezgotówkowe</h3>
+                  <div id="finance-payment-share"></div>
+                  <p class="finance-note">Kwota czerwona jest częścią przychodów, nie jest doliczana drugi raz.</p>
+                </div>
+                <div class="panel-card">
+                  <h3>Liczba kosztów pomarańczowych</h3>
+                  <div class="finance-payment-total" id="finance-orange-count">0</div>
+                  <p class="finance-note">Orientacyjna liczba faktur/kosztów. Dwie pozycje ZUS (społeczne i FP) są liczone jako jedno wystąpienie.</p>
+                </div>
+              </div>
+              <div class="panel-card">
+                <h3>Zestawienie roczne – kolorowe kwoty</h3>
+                <div class="table-wrap">
+                  <table class="finance-year-table">
+                    <thead><tr><th>Miesiąc</th><th class="num">Przychód</th><th class="num">Koszt</th><th class="num">Zysk przed podatkiem</th><th class="num">Podatek</th><th class="num">Zysk po podatku</th></tr></thead>
+                    <tbody id="finance-year-colored-body"></tbody>
+                  </table>
+                </div>
+                <div class="yearly-total-banner" id="finance-year-colored-total">Suma roczna: 0,00 zł</div>
+              </div>
+            </section>
+
+            <section class="finance-column finance-column-journal" data-finance-panel="journal">
+              <h3 class="finance-column-title">Wyliczenie z pól Przychód / Koszt w Dzienniku</h3>
+              <div class="finance-kpis finance-kpis-journal">
+                <div class="finance-kpi"><span>Przychód z pola</span><strong id="finance-journal-revenue">0,00 zł</strong></div>
+                <div class="finance-kpi"><span>Koszt z pola (w tym ZUS)</span><strong id="finance-journal-cost">0,00 zł</strong></div>
+                <div class="finance-kpi"><span>Podatek z pól kolorowych</span><strong id="finance-journal-tax">0,00 zł</strong></div>
+                <div class="finance-kpi finance-kpi-net"><span>Zysk po odjęciu podatku</span><strong id="finance-journal-profit">0,00 zł</strong></div>
+              </div>
+              <div class="panel-card">
+                <div class="finance-panel-heading">
+                  <h3>Ostatnie 12 miesięcy</h3>
+                  <span class="finance-legend"><i class="finance-dot revenue"></i> Przychody <i class="finance-dot cost"></i> Koszty</span>
+                </div>
+                <div id="finance-last12-journal-chart" class="finance-bars"></div>
+              </div>
+              <div class="panel-card">
+                <h3>Porównanie miesięcy</h3>
+                <div id="finance-month-compare-journal" class="finance-compare"></div>
+              </div>
+              <div class="panel-card">
+                <h3>Zestawienie roczne – pola Przychód / Koszt</h3>
+                <div class="table-wrap">
+                  <table class="finance-year-table">
+                    <thead><tr><th>Miesiąc</th><th class="num">Przychód</th><th class="num">Koszt</th><th class="num">Podatek z pól kolorowych</th><th class="num">Zysk po podatku</th></tr></thead>
+                    <tbody id="finance-year-journal-body"></tbody>
+                  </table>
+                </div>
+                <div class="yearly-total-banner" id="finance-year-journal-total">Suma roczna: 0,00 zł</div>
+              </div>
+            </section>
+          </div>
+          <p class="finance-note finance-footnote">Analiza nie zmienia wpisów w Dzienniku. Zysk w zestawieniu pól Przychód/Koszt to przychód minus koszt z tych pól minus podatek wyliczony na podstawie kwot kolorowych. ZUS pozostaje kosztem ujętym w danych źródłowych i nie jest odejmowany ponownie.</p>
         </div>
       </section>
 

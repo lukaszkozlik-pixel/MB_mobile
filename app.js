@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.1.0';
+const APP_VERSION = '4.1.5';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -31,6 +31,44 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+// Dwuklik myszy i dwa szybkie dotknięcia w PWA.
+// Aktywacja dotykowa jest ograniczona do tego samego wiersza i pomija przyciski.
+function bindRowDoubleActivate(row, callback) {
+  let lastTouch = null;
+  let lastActivation = 0;
+
+  const activate = () => {
+    const now = Date.now();
+    if (now - lastActivation < 450) return;
+    lastActivation = now;
+    callback();
+  };
+
+  row.addEventListener('dblclick', (event) => {
+    if (event.target.closest('button, a, input, select, textarea')) return;
+    activate();
+  });
+
+  row.addEventListener('pointerup', (event) => {
+    if (event.pointerType !== 'touch') return;
+    if (event.target.closest('button, a, input, select, textarea')) {
+      lastTouch = null;
+      return;
+    }
+
+    const now = Date.now();
+    const current = { time: now, x: event.clientX, y: event.clientY };
+    if (lastTouch && now - lastTouch.time <= 350 &&
+        Math.hypot(current.x - lastTouch.x, current.y - lastTouch.y) <= 28) {
+      lastTouch = null;
+      event.preventDefault();
+      activate();
+    } else {
+      lastTouch = current;
+    }
+  });
 }
 
 // Oczyszczanie treści edytora: zachowuje bezpieczne formatowanie potrzebne
@@ -132,6 +170,7 @@ function switchView(target) {
     sec.classList.toggle('active', sec.id === `view-${target}`);
   });
   if (target === 'dziennik') refreshDziennik();
+  if (target === 'finanse') refreshFinanse();
   if (target === 'wizyty') refreshWizyty();
   if (target === 'remanent') loadRemanent();
   if (target === 'wyceny') loadWyceny();
@@ -286,6 +325,7 @@ async function loadEntriesTable() {
     `;
 
     tr.querySelector('.btn-edit-entry').addEventListener('click', () => openEntryModal(row));
+    bindRowDoubleActivate(tr, () => openEntryModal(row));
     tr.querySelector('.btn-del-entry').addEventListener('click', async () => {
       if (confirm('Na pewno usunąć ten wpis?')) {
         await DB.deleteEntry(row.id);
@@ -371,6 +411,168 @@ function extractColoredNumbersAndShops(htmlList) {
   }
 
   return { totalYellow, totalOrange, totalRed, shopStats };
+}
+
+const financeMoney = (value) => `${(Number(value) || 0).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`;
+const financeMonthLabel = (month) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('pl-PL', { month: 'short' }).replace('.', '');
+};
+
+function countOrangeOccurrences(rows) {
+  const container = document.createElement('div');
+  let count = 0;
+  for (const row of rows) {
+    if (!row.description_html) continue;
+    container.innerHTML = sanitizeRichHtml(row.description_html);
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, null);
+    const orangeNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (normalizeHexColor(node.style && node.style.backgroundColor) !== '#ffaa00') continue;
+      // Nie licz zagnieżdżonych elementów pomarańczowych jako osobnych pozycji.
+      let parent = node.parentElement;
+      let nestedInOrange = false;
+      while (parent && parent !== container) {
+        if (normalizeHexColor(parent.style && parent.style.backgroundColor) === '#ffaa00') {
+          nestedInOrange = true;
+          break;
+        }
+        parent = parent.parentElement;
+      }
+      if (!nestedInOrange && (node.textContent || '').trim()) orangeNodes.push(node);
+    }
+    if (!orangeNodes.length) continue;
+    // ZUS ma dwie pomarańczowe pozycje (społeczne i FP), ale jest jednym kosztem/wystąpieniem.
+    if ((row.address || '').toLowerCase().includes('zus')) count += 1;
+    else count += orangeNodes.length;
+  }
+  return count;
+}
+
+function summarizeFinanceRows(rows) {
+  const colored = extractColoredNumbersAndShops(rows.map(row => row.description_html || ''));
+  return {
+    revenue: colored.totalYellow,
+    cost: colored.totalOrange,
+    card: colored.totalRed,
+    orangeCount: countOrangeOccurrences(rows),
+    journalRevenue: rows.reduce((sum, row) => sum + (Number(row.revenue) || 0), 0),
+    journalCost: rows.reduce((sum, row) => sum + (Number(row.cost) || 0), 0)
+  };
+}
+
+async function getFinanceMonth(month) {
+  const rows = await DB.getTransactionsForMonth(month);
+  return summarizeFinanceRows(rows);
+}
+
+async function refreshFinanse() {
+  const year = Number(document.getElementById('finance-year-select').value || new Date().getFullYear());
+  const taxRateRaw = parseFloat(await DB.getSetting('tax_level', '12'));
+  const taxRate = Number.isFinite(taxRateRaw) ? taxRateRaw / 100 : 0.12;
+  const yearlyRows = await DB.getTransactionsForYear(year);
+  const yearlyTotals = summarizeFinanceRows(yearlyRows);
+  const yearlyProfit = yearlyTotals.revenue - yearlyTotals.cost;
+  const yearlyTax = yearlyProfit > 0 ? yearlyProfit * taxRate : 0;
+  const journalProfit = yearlyTotals.journalRevenue - yearlyTotals.journalCost - yearlyTax;
+
+  document.getElementById('finance-revenue').textContent = financeMoney(yearlyTotals.revenue);
+  document.getElementById('finance-cost').textContent = financeMoney(yearlyTotals.cost);
+  document.getElementById('finance-profit').textContent = financeMoney(yearlyProfit);
+  document.getElementById('finance-tax').textContent = financeMoney(yearlyTax);
+  document.getElementById('finance-net').textContent = financeMoney(yearlyProfit - yearlyTax);
+  document.getElementById('finance-journal-revenue').textContent = financeMoney(yearlyTotals.journalRevenue);
+  document.getElementById('finance-journal-cost').textContent = financeMoney(yearlyTotals.journalCost);
+  document.getElementById('finance-journal-tax').textContent = financeMoney(yearlyTax);
+  document.getElementById('finance-journal-profit').textContent = financeMoney(journalProfit);
+  document.getElementById('finance-orange-count').textContent = String(yearlyTotals.orangeCount);
+
+  const coloredYearBody = document.getElementById('finance-year-colored-body');
+  const journalYearBody = document.getElementById('finance-year-journal-body');
+  coloredYearBody.innerHTML = '';
+  journalYearBody.innerHTML = '';
+  const monthly = [];
+  for (let m = 1; m <= 12; m++) {
+    const key = `${year}-${String(m).padStart(2, '0')}`;
+    const values = await getFinanceMonth(key);
+    const coloredProfit = values.revenue - values.cost;
+    const coloredTax = coloredProfit > 0 ? coloredProfit * taxRate : 0;
+    const coloredNet = coloredProfit - coloredTax;
+    const journalNet = values.journalRevenue - values.journalCost - coloredTax;
+    monthly.push({ month: key, ...values, profit: coloredProfit, tax: coloredTax, net: coloredNet, journalNet });
+
+    const coloredTr = document.createElement('tr');
+    coloredTr.innerHTML = `<td>${financeMonthLabel(key)}</td><td class="num">${financeMoney(values.revenue)}</td><td class="num">${financeMoney(values.cost)}</td><td class="num">${financeMoney(coloredProfit)}</td><td class="num">${financeMoney(coloredTax)}</td><td class="num">${financeMoney(coloredNet)}</td>`;
+    coloredYearBody.appendChild(coloredTr);
+
+    const journalTr = document.createElement('tr');
+    journalTr.innerHTML = `<td>${financeMonthLabel(key)}</td><td class="num">${financeMoney(values.journalRevenue)}</td><td class="num">${financeMoney(values.journalCost)}</td><td class="num">${financeMoney(coloredTax)}</td><td class="num">${financeMoney(journalNet)}</td>`;
+    journalYearBody.appendChild(journalTr);
+  }
+  document.getElementById('finance-year-colored-total').textContent =
+    `Suma roczna: przychód ${financeMoney(yearlyTotals.revenue)} · koszt ${financeMoney(yearlyTotals.cost)} · zysk przed podatkiem ${financeMoney(yearlyProfit)} · podatek ${financeMoney(yearlyTax)} · zysk po podatku ${financeMoney(yearlyProfit - yearlyTax)}`;
+  document.getElementById('finance-year-journal-total').textContent =
+    `Suma roczna: przychód ${financeMoney(yearlyTotals.journalRevenue)} · koszt ${financeMoney(yearlyTotals.journalCost)} · podatek z pól kolorowych ${financeMoney(yearlyTax)} · zysk po podatku ${financeMoney(journalProfit)}`;
+
+  const now = new Date();
+  const last12 = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const values = await getFinanceMonth(key);
+    const coloredProfit = values.revenue - values.cost;
+    const coloredTax = coloredProfit > 0 ? coloredProfit * taxRate : 0;
+    last12.push({ month: key, ...values, coloredTax, journalNet: values.journalRevenue - values.journalCost - coloredTax });
+  }
+  const maxValue = Math.max(1, ...last12.flatMap(x => [x.revenue, x.cost]));
+  const chart = document.getElementById('finance-last12-chart');
+  chart.innerHTML = last12.map(item => {
+    const revW = Math.max(0, item.revenue / maxValue * 100);
+    const costW = Math.max(0, item.cost / maxValue * 100);
+    return `<div class="finance-bar-row"><span class="finance-bar-label">${financeMonthLabel(item.month)} '${item.month.slice(2,4)}</span><div class="finance-bar-track"><div class="finance-bar revenue" style="width:${revW}%"></div><div class="finance-bar cost" style="width:${costW}%"></div></div><span class="finance-bar-value">${financeMoney(item.revenue - item.cost - item.coloredTax)}</span></div>`;
+  }).join('');
+
+  const journalMaxValue = Math.max(1, ...last12.flatMap(x => [x.journalRevenue, x.journalCost]));
+  const journalChart = document.getElementById('finance-last12-journal-chart');
+  journalChart.innerHTML = last12.map(item => {
+    const revW = Math.max(0, item.journalRevenue / journalMaxValue * 100);
+    const costW = Math.max(0, item.journalCost / journalMaxValue * 100);
+    return `<div class="finance-bar-row"><span class="finance-bar-label">${financeMonthLabel(item.month)} '${item.month.slice(2,4)}</span><div class="finance-bar-track"><div class="finance-bar revenue" style="width:${revW}%"></div><div class="finance-bar cost" style="width:${costW}%"></div></div><span class="finance-bar-value">${financeMoney(item.journalNet)}</span></div>`;
+  }).join('');
+
+  const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const prevKey = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+  const [current, previous] = await Promise.all([getFinanceMonth(currentKey), getFinanceMonth(prevKey)]);
+
+  const renderMonthCompare = (targetId, currentValue, previousValue, label) => {
+    const delta = currentValue - previousValue;
+    const deltaPct = previousValue !== 0 ? (delta / Math.abs(previousValue)) * 100 : null;
+    document.getElementById(targetId).innerHTML = `
+      <div class="finance-compare-grid">
+        <div><small>${financeMonthLabel(currentKey)} ${currentKey.slice(0,4)}</small><strong>${financeMoney(currentValue)}</strong></div>
+        <div><small>${financeMonthLabel(prevKey)} ${prevKey.slice(0,4)}</small><strong>${financeMoney(previousValue)}</strong></div>
+      </div>
+      <div class="finance-delta ${delta >= 0 ? 'positive' : 'negative'}">Zmiana zysku (${label}): ${delta >= 0 ? '+' : ''}${financeMoney(delta)}${deltaPct === null ? '' : ` (${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(1).replace('.', ',')}%)`}</div>`;
+  };
+  const currentColoredProfit = current.revenue - current.cost;
+  const previousColoredProfit = previous.revenue - previous.cost;
+  const currentColoredTax = currentColoredProfit > 0 ? currentColoredProfit * taxRate : 0;
+  const previousColoredTax = previousColoredProfit > 0 ? previousColoredProfit * taxRate : 0;
+  renderMonthCompare('finance-month-compare', currentColoredProfit - currentColoredTax, previousColoredProfit - previousColoredTax, 'kolorowe kwoty – po podatku');
+  renderMonthCompare(
+    'finance-month-compare-journal',
+    current.journalRevenue - current.journalCost - currentColoredTax,
+    previous.journalRevenue - previous.journalCost - previousColoredTax,
+    'pola Dziennika – po podatku z pól kolorowych'
+  );
+
+  const cardShare = yearlyTotals.revenue > 0 ? yearlyTotals.card / yearlyTotals.revenue * 100 : 0;
+  document.getElementById('finance-payment-share').innerHTML = `
+    <div class="finance-payment-total">${financeMoney(yearlyTotals.card)}</div>
+    <div class="finance-payment-track"><div style="width:${Math.min(100, Math.max(0, cardShare))}%"></div></div>
+    <div class="finance-payment-caption">${cardShare.toFixed(1).replace('.', ',')}% przychodów oznaczonych jako karta/BLIK</div>`;
 }
 
 function debounce(fn, delay = 250) {
@@ -1277,6 +1479,7 @@ async function loadRemanent() {
       document.querySelectorAll('#remanent-table-body tr').forEach((r) => r.classList.remove('selected-row'));
       tr.classList.add('selected-row');
     });
+    bindRowDoubleActivate(tr, () => openInvModal(item));
 
     tr.querySelector('.btn-edit-inv').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1539,12 +1742,14 @@ async function loadWyceny() {
       document.querySelectorAll('#wycena-table-body tr').forEach((x) => x.classList.remove('selected-row'));
       tr.classList.add('selected-row');
     });
+    bindRowDoubleActivate(tr, () => openWycenaItemModal(r));
     tr.querySelector('.btn-edit-wyc').addEventListener('click', (e) => {
       e.stopPropagation();
       openWycenaItemModal(r);
     });
     tr.querySelector('.btn-del-wyc').addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (!confirm(`Usunąć pozycję \"${r.name}\" z wyceny?`)) return;
       await DB.deleteValuationItem(r.id);
       loadWyceny();
     });
@@ -2658,16 +2863,33 @@ async function init() {
   const currY = new Date().getFullYear();
   const dzYearSel = document.getElementById('dziennik-year-select');
   const remYearSel = document.getElementById('remanent-year-select');
+  const financeYearSel = document.getElementById('finance-year-select');
+  const financeTabs = Array.from(document.querySelectorAll('[data-finance-tab]'));
+  const setFinanceTab = (name) => {
+    financeTabs.forEach((tab) => {
+      const active = tab.dataset.financeTab === name;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-finance-panel]').forEach((panel) => {
+      panel.classList.toggle('active', panel.dataset.financePanel === name);
+    });
+  };
+  financeTabs.forEach((tab) => tab.addEventListener('click', () => setFinanceTab(tab.dataset.financeTab)));
+  setFinanceTab('colored');
 
   for (let y = currY - 2; y <= currY + 4; y++) {
     const opt1 = new Option(String(y), String(y));
     const opt2 = new Option(String(y), String(y));
-    if (y === currY) { opt1.selected = true; opt2.selected = true; }
+    const opt3 = new Option(String(y), String(y));
+    if (y === currY) { opt1.selected = true; opt2.selected = true; opt3.selected = true; }
     dzYearSel.add(opt1);
     remYearSel.add(opt2);
+    financeYearSel.add(opt3);
   }
 
   dzYearSel.addEventListener('change', refreshYearlyReport);
+  financeYearSel.addEventListener('change', refreshFinanse);
   remYearSel.addEventListener('change', loadRemanent);
 
   syncthingDirHandle = await DB.getRawSetting('syncthing_dir_handle', null);
