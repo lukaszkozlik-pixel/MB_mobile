@@ -854,27 +854,34 @@ export const DB = {
     });
   },
 
-  async clearWorkingData() {
-    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
-    const localRev = await this.getRawSetting('local_revision', 0);
-
+  async hasLocalData() {
     const db = await openDB();
+    const stores = ['transactions', 'inventory', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
+    const counts = await Promise.all(stores.map((name) => reqToPromise(db.transaction(name, 'readonly').objectStore(name).count())));
+    if (counts.some((count) => count > 0)) return true;
+    const revision = Number(await this.getRawSetting('local_revision', 0)) || 0;
+    const draft = await this.getRawSetting('active_form_draft', null);
+    const checklistDraft = await this.getRawSetting('active_checklist_draft', null);
+    return revision > 0 || Boolean(draft) || Boolean(checklistDraft);
+  },
+
+  async clearWorkingData() {
+    // Świadome wylogowanie: czyścimy dane robocze, wersje robocze,
+    // ustawienia sesji i rewizję, ale zachowujemy uchwyt folderu Syncthing.
+    // Dzięki temu po ponownym logowaniu nie trzeba wskazywać folderu ponownie.
+    const db = await openDB();
+    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
     const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
     const tx = db.transaction(stores, 'readwrite');
-
-    for (const sName of stores) {
-      tx.objectStore(sName).clear();
-    }
-
-    const settingsStore = tx.objectStore('settings');
+    for (const sName of stores) tx.objectStore(sName).clear();
     if (dirHandle) {
-      settingsStore.put({ key: 'syncthing_dir_handle', value: dirHandle });
+      tx.objectStore('settings').put({ key: 'syncthing_dir_handle', value: dirHandle });
     }
-    settingsStore.put({ key: 'local_revision', value: localRev });
 
     return new Promise((resolve, reject) => {
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error || new Error('Nie udało się wyczyścić lokalnej bazy.'));
+      tx.onabort = () => reject(tx.error || new Error('Czyszczenie lokalnej bazy zostało przerwane.'));
     });
   }
 };

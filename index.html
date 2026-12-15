@@ -18,6 +18,14 @@
         Sprawdzanie folderu Syncthing...
       </p>
 
+      <div id="auth-resume-panel" style="display:none; border:1px solid #27ae60; border-radius:10px; padding:12px; background:rgba(39,174,96,.08);">
+        <strong>🟢 Znaleziono poprzednią sesję lokalną</strong>
+        <p style="font-size:13px; margin:6px 0 10px;">Możesz kontynuować pracę z danymi zachowanymi w IndexedDB. Nie trzeba ponownie wczytywać pliku.</p>
+        <button type="button" class="btn btn-success" id="btn-auth-resume" style="width:100%;">▶ Kontynuuj ostatnią sesję</button>
+      </div>
+
+      <div style="font-size:13px; font-weight:700; text-align:center;">— albo wczytaj bazę z pliku —</div>
+
       <div class="row-gap" style="justify-content:center;">
         <button type="button" class="btn btn-neutral btn-sm" id="btn-auth-grant" style="display:none;">
           🔓 Potwierdź dostęp do folderu

@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.2.0';
+const APP_VERSION = '4.3.1';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -1323,6 +1323,11 @@ async function openDayChecklist(date) {
   checklistDraft = existing && Array.isArray(existing.items)
     ? existing.items.map((item) => ({ ...item }))
     : [];
+  const savedChecklistDraft = await DB.getRawSetting('active_checklist_draft', null);
+  if (savedChecklistDraft && savedChecklistDraft.date === date && Array.isArray(savedChecklistDraft.items)) {
+    checklistDraft = savedChecklistDraft.items.map((item) => ({ ...item }));
+  }
+  document.getElementById('day-checklist-new-task').value = savedChecklistDraft?.date === date ? (savedChecklistDraft.pendingText || '') : '';
   document.getElementById('day-checklist-title').textContent = `Zadania na ${date}`;
   renderChecklistEditor();
   document.getElementById('day-checklist-modal').classList.add('open');
@@ -1331,6 +1336,7 @@ async function openDayChecklist(date) {
 
 function closeDayChecklist() {
   document.getElementById('day-checklist-modal').classList.remove('open');
+  DB.saveRawSetting('active_checklist_draft', null).catch(() => {});
   activeChecklistDate = null;
 }
 
@@ -1339,6 +1345,7 @@ document.getElementById('btn-day-checklist-add').addEventListener('click', () =>
   const text = input.value.trim();
   if (!text) return;
   checklistDraft.push({ id: `task-${Date.now()}`, text, done: false });
+  if (activeChecklistDate) DB.saveRawSetting('active_checklist_draft', { date: activeChecklistDate, items: checklistDraft, pendingText: '' }).catch(() => {});
   input.value = '';
   renderChecklistEditor();
   input.focus();
@@ -1350,17 +1357,24 @@ document.getElementById('day-checklist-new-task').addEventListener('keydown', (e
     document.getElementById('btn-day-checklist-add').click();
   }
 });
+document.getElementById('day-checklist-new-task').addEventListener('input', (event) => {
+  if (activeChecklistDate) DB.saveRawSetting('active_checklist_draft', {
+    date: activeChecklistDate, items: checklistDraft, pendingText: event.target.value
+  }).catch(() => {});
+});
 
 document.getElementById('day-checklist-items').addEventListener('input', (event) => {
   const row = event.target.closest('.checklist-edit-row');
   if (!row || !event.target.classList.contains('checklist-task-text')) return;
   checklistDraft[Number(row.dataset.taskIndex)].text = event.target.value;
+  DB.saveRawSetting('active_checklist_draft', { date: activeChecklistDate, items: checklistDraft, pendingText: document.getElementById('day-checklist-new-task').value }).catch(() => {});
 });
 
 document.getElementById('day-checklist-items').addEventListener('change', (event) => {
   const row = event.target.closest('.checklist-edit-row');
   if (!row || !event.target.classList.contains('checklist-task-done')) return;
   checklistDraft[Number(row.dataset.taskIndex)].done = event.target.checked;
+  DB.saveRawSetting('active_checklist_draft', { date: activeChecklistDate, items: checklistDraft, pendingText: document.getElementById('day-checklist-new-task').value }).catch(() => {});
   renderChecklistEditor();
 });
 
@@ -1369,6 +1383,7 @@ document.getElementById('day-checklist-items').addEventListener('click', (event)
   if (!button) return;
   const row = button.closest('.checklist-edit-row');
   checklistDraft.splice(Number(row.dataset.taskIndex), 1);
+  if (activeChecklistDate) DB.saveRawSetting('active_checklist_draft', { date: activeChecklistDate, items: checklistDraft, pendingText: document.getElementById('day-checklist-new-task').value }).catch(() => {});
   renderChecklistEditor();
 });
 
@@ -1642,6 +1657,7 @@ document.getElementById('inv-image-file').addEventListener('change', (e) => {
       canvas.height = Math.round(img.height * scale);
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
       currentInvImageData = canvas.toDataURL('image/jpeg', 0.75);
+      scheduleFormDraftSave();
       const prev = document.getElementById('inv-image-preview');
       prev.src = currentInvImageData;
       prev.style.display = 'inline-block';
@@ -1655,6 +1671,7 @@ document.getElementById('btn-clear-inv-img').addEventListener('click', () => {
   currentInvImageData = '';
   document.getElementById('inv-image-file').value = '';
   document.getElementById('inv-image-preview').style.display = 'none';
+  scheduleFormDraftSave();
 });
 
 document.getElementById('btn-add-inv').addEventListener('click', () => openInvModal(null));
@@ -2109,6 +2126,7 @@ function renderNotePhotoPreview() {
     remove.addEventListener('click', () => {
       noteDraftPhotos.splice(index, 1);
       renderNotePhotoPreview();
+      scheduleFormDraftSave();
     });
     item.append(img, remove);
     host.appendChild(item);
@@ -2146,6 +2164,7 @@ document.getElementById('note-photos-input').addEventListener('change', async (e
   }
   event.target.value = '';
   renderNotePhotoPreview();
+  scheduleFormDraftSave();
 });
 
 document.getElementById('btn-save-note').addEventListener('click', async () => {
@@ -2442,14 +2461,150 @@ document.getElementById('btn-auth-pick-dir').addEventListener('click', async () 
   }
 });
 
+const ACTIVE_SESSION_KEY = 'moje_biuro_active_session_v1';
+const FORM_DRAFT_SETTING = 'active_form_draft';
+const DRAFTABLE_MODAL_IDS = ['entry-modal', 'visit-modal', 'inv-modal', 'wycena-item-modal', 'note-modal'];
+let recoverableLocalSession = false;
+let sessionActiveInMemory = false;
+let formDraftSaveTimer = null;
+
+function isActiveSession() {
+  if (sessionActiveInMemory) return true;
+  try { return localStorage.getItem(ACTIVE_SESSION_KEY) === '1'; }
+  catch (_) { return false; }
+}
+
+function markActiveSession() {
+  sessionActiveInMemory = true;
+  try { localStorage.setItem(ACTIVE_SESSION_KEY, '1'); } catch (err) {
+    console.warn('Nie udało się oznaczyć aktywnej sesji:', err);
+  }
+}
+
+function collectModalDraft(modal) {
+  const fields = {};
+  modal.querySelectorAll('input[id], textarea[id], select[id], [contenteditable="true"][id]').forEach((el) => {
+    if (el.type === 'file' || el.type === 'password' || el.disabled) return;
+    fields[el.id] = el.isContentEditable
+      ? { kind: 'html', value: el.innerHTML }
+      : el.type === 'checkbox' || el.type === 'radio'
+        ? { kind: 'checked', value: el.checked }
+        : { kind: 'value', value: el.value };
+  });
+  const draft = { modalId: modal.id, savedAt: new Date().toISOString(), fields };
+  if (modal.id === 'inv-modal') draft.extras = { imageData: currentInvImageData };
+  if (modal.id === 'note-modal') draft.extras = { photos: noteDraftPhotos.map((photo) => ({ ...photo })) };
+  return draft;
+}
+
+async function persistOpenFormDraft() {
+  const modal = DRAFTABLE_MODAL_IDS.map((id) => document.getElementById(id))
+    .find((el) => el && el.classList.contains('open'));
+  if (!modal) return;
+  await DB.saveRawSetting(FORM_DRAFT_SETTING, collectModalDraft(modal));
+}
+
+function scheduleFormDraftSave() {
+  if (!isActiveSession()) return;
+  clearTimeout(formDraftSaveTimer);
+  formDraftSaveTimer = setTimeout(() => { persistOpenFormDraft().catch((err) => console.warn('Błąd zapisu wersji roboczej:', err)); }, 180);
+}
+
+document.addEventListener('input', (event) => {
+  if (event.target.closest('.modal-backdrop')) scheduleFormDraftSave();
+});
+document.addEventListener('change', (event) => {
+  if (event.target.closest('.modal-backdrop')) scheduleFormDraftSave();
+});
+// Ostatnia próba zapisu przy przejściu aplikacji w tło. Podstawową ochroną
+// pozostaje zapis po każdej zmianie formularza, nie to zdarzenie.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    clearTimeout(formDraftSaveTimer);
+    persistOpenFormDraft().catch((err) => console.warn('Błąd zapisu wersji roboczej przy przejściu w tło:', err));
+  }
+});
+window.addEventListener('pagehide', () => {
+  clearTimeout(formDraftSaveTimer);
+  persistOpenFormDraft().catch((err) => console.warn('Błąd zapisu wersji roboczej przy zamykaniu:', err));
+});
+
+async function restoreOpenFormDraft() {
+  let draft = null;
+  try { draft = await DB.getRawSetting(FORM_DRAFT_SETTING, null); } catch (_) {}
+  let restoredForm = false;
+  if (draft && DRAFTABLE_MODAL_IDS.includes(draft.modalId) && draft.fields) {
+    const modal = document.getElementById(draft.modalId);
+    if (modal) {
+      Object.entries(draft.fields).forEach(([id, saved]) => {
+        const el = document.getElementById(id);
+        if (!el || !modal.contains(el) || !saved) return;
+        if (saved.kind === 'html' && el.isContentEditable) el.innerHTML = saved.value;
+        else if (saved.kind === 'checked' && (el.type === 'checkbox' || el.type === 'radio')) el.checked = Boolean(saved.value);
+        else if (saved.kind === 'value' && el.type !== 'file' && el.type !== 'password') el.value = saved.value ?? '';
+      });
+      if (draft.modalId === 'inv-modal') {
+        currentInvImageData = draft.extras?.imageData || '';
+        const preview = document.getElementById('inv-image-preview');
+        preview.src = currentInvImageData;
+        preview.style.display = currentInvImageData ? 'inline-block' : 'none';
+        recalcInvModal();
+      }
+      if (draft.modalId === 'note-modal') {
+        noteDraftPhotos = Array.isArray(draft.extras?.photos) ? draft.extras.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+        renderNotePhotoPreview();
+      }
+      if (draft.modalId === 'wycena-item-modal') recalcWycenaItemModal();
+      modal.classList.add('open');
+      restoredForm = true;
+    }
+  }
+
+  // Checklista dnia ma własny model roboczy (tablicę zadań), dlatego
+  // przywracamy ją osobno, jeśli nie ma innego otwartego formularza.
+  if (!restoredForm) {
+    try {
+      const checklist = await DB.getRawSetting('active_checklist_draft', null);
+      if (checklist && checklist.date && Array.isArray(checklist.items)) {
+        await openDayChecklist(checklist.date);
+      }
+    } catch (err) {
+      console.warn('Nie udało się przywrócić roboczej checklisty:', err);
+    }
+  }
+}
+
+// Po świadomym zamknięciu formularza usuwamy jego wersję roboczą.
+const draftModalObserver = new MutationObserver((mutations) => {
+  for (const mutation of mutations) {
+    if (mutation.attributeName !== 'class') continue;
+    const modal = mutation.target;
+    if (!DRAFTABLE_MODAL_IDS.includes(modal.id)) continue;
+    const token = (Number(modal.dataset.draftStateToken) || 0) + 1;
+    modal.dataset.draftStateToken = String(token);
+    if (!modal.classList.contains('open')) {
+      DB.getRawSetting(FORM_DRAFT_SETTING, null).then((draft) => {
+        if (!modal.classList.contains('open') && Number(modal.dataset.draftStateToken) === token && draft && draft.modalId === modal.id) {
+          return DB.saveRawSetting(FORM_DRAFT_SETTING, null);
+        }
+      }).catch(() => {});
+    }
+  }
+});
+DRAFTABLE_MODAL_IDS.forEach((id) => {
+  const modal = document.getElementById(id);
+  if (modal) draftModalObserver.observe(modal, { attributes: true, attributeFilter: ['class'] });
+});
+
 async function finalizeSessionLogin(password) {
-  sessionPassword = password;
+  markActiveSession();
+  sessionPassword = password || null;
   document.getElementById('auth-password').value = '';
   document.getElementById('auth-manual-file').value = '';
   document.getElementById('auth-modal').classList.remove('open');
 
   const backupPassEl = document.getElementById('backup-password');
-  if (backupPassEl) backupPassEl.value = password;
+  if (backupPassEl) backupPassEl.value = password || '';
 
   await loadSettingsUI();
   await refreshDziennik();
@@ -2457,7 +2612,23 @@ async function finalizeSessionLogin(password) {
   // również po odblokowaniu bazy. Wcześniej renderował się dopiero po
   // ręcznej zmianie daty lub miesiąca.
   await refreshWizyty();
+  await restoreOpenFormDraft();
 }
+
+document.getElementById('btn-auth-resume').addEventListener('click', async () => {
+  if (!recoverableLocalSession && !isActiveSession()) {
+    document.getElementById('auth-resume-panel').style.display = 'none';
+    return;
+  }
+  try {
+    // Hasło nie jest przechowywane lokalnie. Przy wznowieniu nie jest potrzebne;
+    // zostanie poproszone dopiero przy eksporcie/wylogowaniu, jeśli go nie podano.
+    markActiveSession();
+    await finalizeSessionLogin(null);
+  } catch (err) {
+    alert('Nie udało się wznowić lokalnej sesji: ' + err.message);
+  }
+});
 
 document.getElementById('btn-auth-unlock').addEventListener('click', async () => {
   const pass = document.getElementById('auth-password').value;
@@ -2573,9 +2744,21 @@ async function performLogoutAndSave(pass) {
   confirmButton.disabled = true;
   confirmButton.textContent = 'Zapisuję kopię…';
   try {
+    // Dopnij ostatnią zmianę formularza przed przygotowaniem kopii do wylogowania.
+    await persistOpenFormDraft();
     const mode = await writeEncryptedDatabaseToDisk(pass);
+    if (mode === 'download') {
+      const downloaded = confirm('Plik kopii został przekazany do pobrania. Sprawdź, czy pojawił się w folderze Pobrane. Czy potwierdzasz, że kopia jest już zapisana i możemy wyczyścić lokalną bazę?');
+      if (!downloaded) return;
+    }
+
+    // Dopiero po poprawnym przygotowaniu kopii (i potwierdzeniu pobrania,
+    // gdy nie ma dostępu do folderu) kończymy sesję i czyścimy IndexedDB.
     await DB.clearWorkingData();
+    try { localStorage.removeItem(ACTIVE_SESSION_KEY); } catch (_) {}
+    sessionActiveInMemory = false;
     sessionPassword = null;
+    syncthingDirHandle = await DB.getRawSetting('syncthing_dir_handle', null);
 
     document.getElementById('entries-table-body').innerHTML = '';
     document.getElementById('notes-list').innerHTML = '';
@@ -2584,13 +2767,15 @@ async function performLogoutAndSave(pass) {
 
     document.getElementById('logout-confirm-modal').classList.remove('open');
     document.getElementById('logout-password-modal').classList.remove('open');
+    recoverableLocalSession = false;
+    document.getElementById('auth-resume-panel').style.display = 'none';
     await updateAuthFolderUI();
     document.getElementById('auth-modal').classList.add('open');
 
     if (mode === 'folder') {
-      alert('Baza została zaszyfrowana, zapisana w folderze Syncthing i wyczyszczona z przeglądarki.');
+      alert('Baza została zaszyfrowana i zapisana w folderze Syncthing. Sesja zakończona, IndexedDB wyczyszczone.');
     } else {
-      alert('Brak dostępu do folderu — plik pobrano do Downloads — podmień nim ręcznie plik w folderze Syncthing. Baza lokalna została wyczyszczona.');
+      alert('Plik kopii został pobrany. Sesja zakończona, IndexedDB wyczyszczone. Pamiętaj, aby ręcznie podmienić plik w folderze Syncthing.');
     }
   } catch (err) {
     alert('Błąd podczas zapisu i wylogowania: ' + err.message);
@@ -2764,6 +2949,7 @@ document.getElementById('btn-import-desktop-json').addEventListener('click', asy
     // Całość jest zapisywana jedną transakcją IndexedDB przez istniejącą
     // metodę DB.restoreFullSnapshot. W razie błędu transakcja zostanie cofnięta.
     await DB.restoreFullSnapshot(snapshot, { force: true });
+    markActiveSession();
 
     await loadSettingsUI();
     await refreshDziennik();
@@ -2805,6 +2991,7 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
       }
     }
     sessionPassword = pass;
+    markActiveSession();
     await loadSettingsUI();
     await refreshDziennik();
     await refreshWizyty();
@@ -3033,6 +3220,8 @@ async function init() {
 
   syncthingDirHandle = await DB.getRawSetting('syncthing_dir_handle', null);
   await updateAuthFolderUI();
+  recoverableLocalSession = isActiveSession() || await DB.hasLocalData();
+  document.getElementById('auth-resume-panel').style.display = recoverableLocalSession ? 'block' : 'none';
   document.getElementById('auth-password').focus();
 }
 
