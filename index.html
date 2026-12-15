@@ -142,7 +142,7 @@
               <div class="row-gap">
                 <button class="btn btn-success" id="btn-add-entry">➕ Dodaj wpis</button>
               </div>
-              <div class="summary-box">
+              <div class="summary-box" id="entries-summary-box">
                 <div>
                   <div style="font-size: 12px; color: #7f8c8d; font-weight: 700;">Suma dnia:</div>
                   <div id="day-total-label" style="font-size: 18px; font-weight: 700; color: #2980b9;">0.00 zł</div>
@@ -154,32 +154,6 @@
               </div>
             </div>
           </div>
-         <!--  <div class="panel-card journal-summary-panel" style="visibility: hidden;">
-            <h3>Podsumowanie miesięczne i roczne</h3>
-             
-            <div class="row-gap">
-              <strong>Statystyki za rok:</strong>
-              <select id="dziennik-year-select"></select>
-            </div>
-
-            <div class="table-wrap" style="max-height: 280px;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>M-c</th>
-                    <th class="num">Przychód</th>
-                    <th class="num">Koszt</th>
-                    <th class="num">Zysk</th>
-                  </tr>
-                </thead>
-                <tbody id="yearly-summary-body"></tbody>
-              </table>
-            </div>
-
-            <div class="yearly-total-banner" id="yearly-total-label">
-              Suma roczna: 0.00 zł
-            </div>
-          </div> -->
         </div>
       </section>
 
@@ -202,7 +176,7 @@
           <div id="finance-year-content" style="display:flex; flex-direction:column; gap:14px;">
             <div class="finance-source-tabs" role="tablist" aria-label="Źródło danych">
               <button type="button" class="finance-source-tab active" data-finance-tab="colored" role="tab" aria-selected="true">Z opisu</button>
-              <button type="button" class="finance-source-tab" data-finance-tab="journal" role="tab" aria-selected="false">Całosćiowe</button>
+              <button type="button" class="finance-source-tab" data-finance-tab="journal" role="tab" aria-selected="false">Całościowe</button>
             </div>
 
             <div class="finance-columns">
@@ -230,7 +204,12 @@
                   <div class="panel-card">
                     <h3>Płatności bezgotówkowe</h3>
                     <div id="finance-payment-share"></div>
-                    <p class="finance-note">Kwota czerwona jest częścią przychodów, nie jest doliczana drugi raz.</p>
+                    <p class="finance-note">
+                      <strong>Jak to liczymy:</strong><br/>
+                      1. Podatek z wyliczenia rocznego = (przychody − koszty) × stawka — <u>bez</u> kwoty wolnej. Tę samą metodę pokazują Raport roczny i zestawienie miesięczne.<br/>
+                      2. Podatek należny = (zysk + różnica remanentów − 30 000 zł kwoty wolnej) × stawka, ale nie mniej niż 0.<br/>
+                      3. Różnica = podatek należny − podatek z wyliczenia rocznego. Dodatnia → dopłata, ujemna → nadpłata.
+                    </p>
                   </div>
                   <div class="panel-card">
                     <h3>Liczba Faktur w całym roku</h3>
@@ -250,7 +229,8 @@
                 </div>
                 <div class="panel-card" id="finance-inventory-tax-panel">
               <div class="finance-panel-heading">
-                <h3>Różnica remanentów i rozliczenie podatku (kwota wolna 30 000 zł)</h3>
+                <h3>Rozliczenie podatku: wyliczenie roczne - metoda z korektą remanentów</h3>
+
               </div>
               <div id="finance-inventory-tax-box" class="finance-inventory-tax-grid"></div>
               <p class="finance-note">
@@ -426,7 +406,7 @@
               <div id="wycena-sum-brutto" style="font-weight:700; color:#4072a3;">WARTOŚĆ OFERTY (BRUTTO): 0.00 zł</div>
               <div id="wycena-sum-tax" style="font-weight:700; color:#e74c3c;">PODATEK: 0.00 zł</div>
               <div id="wycena-sum-health" style="font-weight:700; color:#c0392b;">SKŁADKA ZDROWOTNA: 0.00 zł</div>
-              <div id="wycena-sum-net" style="font-weight:700; color:#27ae60; font-size:16px;">ZYSK NETTO: 0.00 zł</div>
+              <div id="wycena-sum-net" style="font-weight:700; color:#27ae60; font-size:16px;">ZYSK: 0.00 zł</div>
             </div>
           </div>
 
@@ -496,20 +476,17 @@
             <button class="btn btn-primary" id="btn-import-encrypted">⬆️ Odszyfruj i przywróć dane</button>
           </div>
 
-          <div class="panel-card" style="border: 1px solid #d6e4f0;">
-            <h3>📦 Import bazy z komputera (JSON)</h3>
-            <p style="font-size: 13px; color: #555; line-height: 1.5;">
-              Użyj tej funkcji po utworzeniu i otwarciu nowej bazy PWA. Wskaż jawny plik
-              <strong>core_PWA_import.json</strong> wygenerowany lokalnie przez konwerter.
-              Nie wybieraj go na ekranie logowania — tam przyjmowane są wyłącznie zaszyfrowane kopie PWA.
+          <div class="panel-card">
+            <div class="row-gap" style="justify-content: space-between;">
+              <h3>💾 Rozmiar lokalnej bazy danych</h3>
+              <button type="button" class="btn btn-neutral btn-sm" id="btn-refresh-db-size">🔄 Odśwież</button>
+            </div>
+            <p class="settings-help">
+              Podgląd miejsca zajmowanego przez bazę w pamięci urządzenia (szczególnie przez załączone zdjęcia).
             </p>
-            <p style="font-size: 12px; color: #c0392b;">
-              Uwaga: import zastąpi wszystkie obecne dane w tej przeglądarce. Najpierw sprawdzana jest struktura pliku.
-              Kwoty i treści rekordów nie są wyświetlane ani przeliczane.
-            </p>
-            <label for="desktop-json-file" style="font-size: 13px; font-weight: 700;">Plik migracyjny JSON:</label>
-            <input type="file" id="desktop-json-file" accept=".json,application/json" />
-            <button type="button" class="btn btn-primary" id="btn-import-desktop-json">⬆️ Importuj bazę desktopową</button>
+            <div id="db-size-summary" style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+              <div style="color:#7f8c8d;">Kliknij zakładkę lub „Odśwież”, aby obliczyć rozmiar…</div>
+            </div>
           </div>
 
           <div class="panel-card">
@@ -592,7 +569,7 @@
       <div class="entry-photo-section">
         <label for="entry-photos-input">Zdjęcia do wpisu (np. paragon, faktura):</label>
         <input type="file" id="entry-photos-input" accept="image/*" multiple />
-        <small>Zdjęcia są zapisywane w oryginalnej rozdzielczości, bez kompresji. Możesz wybrać je z galerii lub zrobić aparatem telefonu.</small>
+        <small>Zdjęcia zachowują oryginalną rozdzielczość (optymalizowane do WebP 93%). Możesz wybrać je z galerii lub zrobić aparatem telefonu.</small>
         <div id="entry-photo-preview" class="note-photo-grid"></div>
       </div>
 
@@ -795,7 +772,7 @@
         <label>Zdjęcia:</label>
         <div class="note-photo-controls">
           <input type="file" id="note-photos-input" accept="image/*" multiple />
-          <small>Zdjęcia zachowują oryginalną rozdzielczość — bez skalowania i kompresji.</small>
+          <small>Zdjęcia zachowują oryginalną rozdzielczość (optymalizowane do WebP 93%).</small>
           <div id="note-photo-preview" class="note-photo-grid"></div>
         </div>
       </div>

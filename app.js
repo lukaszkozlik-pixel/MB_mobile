@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.6';
+const APP_VERSION = '4.3.8';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -10,19 +10,27 @@ if ('serviceWorker' in navigator) {
       swRegistration = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
       swRegistration.update().catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        // Nowy worker przejął stronę: przeładuj ją, aby załadować nowe pliki aplikacji.
+        // Przeładuj stronę tylko, gdy nowy worker przejął kontrolę w wyniku
+        // naszej aktualizacji (btn-check-update ustawia flagę). Bez tego guardu
+        // pierwsza aktywacja SW też wywołałaby reload, a przy błędzie instalacji
+        // moglibyśmy wejść w pętlę przeładowań.
+        if (!swReloadPending) return;
+        swReloadPending = false;
         window.location.reload();
       });
     } catch (err) { console.error('Nie udało się zarejestrować Service Workera:', err); }
   });
 }
 
-function todayISO() {
-  const d = new Date();
+function formatDateISO(d) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function todayISO() {
+  return formatDateISO(new Date());
 }
 
 function escapeHtml(str) {
@@ -30,7 +38,8 @@ function escapeHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 // Dwuklik myszy i dwa szybkie dotknięcia w PWA.
@@ -176,6 +185,7 @@ function switchView(target) {
   if (target === 'remanent') loadRemanent();
   if (target === 'wyceny') loadWyceny();
   if (target === 'notatki') loadNotes();
+  if (target === 'backup') refreshDatabaseSizeUI();
 }
 
 document.querySelectorAll('.menu-btn[data-view]').forEach((btn) => {
@@ -231,12 +241,16 @@ async function renderCalendar() {
     const first = dates[0].date;
     const last = dates[13].date;
     const fmt = d => `${String(d.getDate()).padStart(2,'0')}.${String(d.getMonth()+1).padStart(2,'0')}`;
-    label.textContent = `${fmt(first)} – ${fmt(last)} ${last.getFullYear()}`;
+    // Rok podajemy tak, by obejmował oba końce zakresu (zakres może przechodzić przez Nowy Rok).
+    const yearSuffix = first.getFullYear() === last.getFullYear()
+      ? String(last.getFullYear())
+      : `${first.getFullYear()}/${last.getFullYear()}`;
+    label.textContent = `${fmt(first)} – ${fmt(last)} ${yearSuffix}`;
   }
   if (toggle) toggle.textContent = journalFullMonth ? '▲ Pokaż 2 tygodnie' : '▼ Pokaż cały miesiąc';
   for (const item of dates) {
     const d = item.date;
-    const dateStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    const dateStr = formatDateISO(d);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cal-day';
@@ -340,18 +354,26 @@ async function loadEntriesTable() {
     tbody.appendChild(tr);
   }
 
-  document.getElementById('day-total-label').textContent = `${dayNet.toFixed(2)} zł`;
-  const monthTotals = await DB.getMonthlyTotals(selectedDate.slice(0, 7));
-  const monthNet = monthTotals.revenue - monthTotals.cost;
-  document.getElementById('month-total-label').textContent = `${monthNet.toFixed(2)} zł`;
+  const summaryBox = document.getElementById('entries-summary-box');
+  if (searchQ) {
+    // Wyniki mogą pochodzić z różnych dni/miesięcy — sumy byłyby mylące, więc je chowamy.
+    if (summaryBox) summaryBox.style.display = 'none';
+  } else {
+    if (summaryBox) summaryBox.style.display = 'flex';
+    document.getElementById('day-total-label').textContent = `${dayNet.toFixed(2)} zł`;
+    const monthTotals = await DB.getMonthlyTotals(selectedDate.slice(0, 7));
+    document.getElementById('month-total-label').textContent =
+      `${(monthTotals.revenue - monthTotals.cost).toFixed(2)} zł`;
+  }
 }
 
 async function refreshDziennik() {
   const todayButton = document.getElementById('btn-today');
-  if (todayButton) todayButton.hidden = selectedDate === todayISO();
+  const now = new Date();
+  const isDifferentMonthView = journalFullMonth && (viewYear !== now.getFullYear() || viewMonth !== now.getMonth());
+  if (todayButton) todayButton.hidden = (selectedDate === todayISO() && !isDifferentMonthView);
   await renderCalendar();
   await loadEntriesTable();
-
 }
 
 function normalizeHexColor(cssColor) {
@@ -510,18 +532,18 @@ async function refreshFinanse() {
   if (invTaxBox) {
     const diffClass = taxDiff > 0 ? 'negative' : taxDiff < 0 ? 'positive' : '';
     const diffLabel = taxDiff > 0
-      ? `Do dopłaty: +${financeMoney(taxDiff)}`
+      ? `Do dopłaty: ${financeMoney(taxDiff)}`
       : taxDiff < 0
-        ? `Nadpłata / różnica na plus: ${financeMoney(taxDiff)}`
+        ? `Nadpłata: ${financeMoney(Math.abs(taxDiff))}`
         : `Brak różnicy: ${financeMoney(0)}`;
 
     invTaxBox.innerHTML = `
       <div class="finance-inventory-tax-item">
-        <span>Remanent ${year - 1}</span>
+        <span>Remanent na koniec ${year - 1}</span>
         <strong>${financeMoney(prevInvTotal)}</strong>
       </div>
       <div class="finance-inventory-tax-item">
-        <span>Remanent ${year}</span>
+        <span>Remanent na koniec ${year}</span>
         <strong>${financeMoney(currInvTotal)}</strong>
       </div>
       <div class="finance-inventory-tax-item">
@@ -529,19 +551,19 @@ async function refreshFinanse() {
         <strong class="${invDiff >= 0 ? 'positive' : 'negative'}">${invDiff >= 0 ? '+' : ''}${financeMoney(invDiff)}</strong>
       </div>
       <div class="finance-inventory-tax-item">
-        <span>Podstawa po kwocie wolnej (30 000,00 zł)</span>
-        <strong>${financeMoney(taxableBase)}</strong>
-      </div>
-      <div class="finance-inventory-tax-item">
-        <span>Podatek zapłacony / z wyliczenia</span>
+        <span>Podatek z wyliczenia rocznego<br/><small>(przychody − koszty, <u>bez</u> kwoty wolnej)</small></span>
         <strong>${financeMoney(yearlyTax)}</strong>
       </div>
       <div class="finance-inventory-tax-item">
-        <span>Podatek należny</span>
+        <span>Podstawa opodatkowania<br/><small>(zysk + różnica remanentów − 30 000,00 zł wolne)</small></span>
+        <strong>${financeMoney(taxableBase)}</strong>
+      </div>
+      <div class="finance-inventory-tax-item">
+        <span>Podatek należny<br/><small>(z korektą remanentów <u>i</u> kwotą wolną)</small></span>
         <strong>${financeMoney(dueTax)}</strong>
       </div>
       <div class="finance-inventory-tax-item finance-inventory-tax-highlight">
-        <span>Różnica podatku (należny − zapłacony)</span>
+        <span>Różnica podatku</span>
         <strong class="${diffClass}">${diffLabel}</strong>
       </div>
     `;
@@ -669,7 +691,7 @@ function debounce(fn, delay = 250) {
 }
 
 async function generateReport(isYearly = false) {
-  const year = Number(document.getElementById('dziennik-year-select').value);
+  const year = Number(selectedDate.slice(0, 4)) || new Date().getFullYear();
   const monthStr = selectedDate.slice(0, 7);
   const periodLabel = isYearly ? String(year) : monthStr;
 
@@ -872,10 +894,10 @@ document.getElementById('btn-apply-custom-colors').addEventListener('click', () 
 document.getElementById('btn-add-entry').addEventListener('click', () => openEntryModal(null));
 document.getElementById('btn-cancel-entry').addEventListener('click', () => entryModal.classList.remove('open'));
 
-// Zdjęcia w Dzienniku zapisujemy jako WebP 93%, bez zmiany wymiarów.
+// Zdjęcia zapisujemy jako WebP 93%, bez zmiany wymiarów.
 // Jeśli przeglądarka nie obsługuje dekodowania/enkodowania danego formatu,
 // zachowujemy oryginalny plik zamiast ryzykować utratę zdjęcia.
-const JOURNAL_PHOTO_WEBP_QUALITY = 0.93;
+const PHOTO_WEBP_QUALITY = 0.93;
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -886,7 +908,7 @@ function readFileAsDataUrl(file) {
   });
 }
 
-async function prepareJournalPhoto(file) {
+async function prepareOptimizedPhoto(file) {
   const original = {
     dataUrl: await readFileAsDataUrl(file),
     name: file.name,
@@ -894,8 +916,6 @@ async function prepareJournalPhoto(file) {
     size: file.size
   };
 
-  // Nie przetwarzamy GIF-ów (mogą być animowane), SVG ani formatów,
-  // których obsługa przez canvas bywa niejednoznaczna.
   if (!['image/jpeg', 'image/png', 'image/webp'].includes((file.type || '').toLowerCase())) return original;
   if (typeof createImageBitmap !== 'function') return original;
 
@@ -912,7 +932,7 @@ async function prepareJournalPhoto(file) {
     context.drawImage(bitmap, 0, 0);
 
     const webpBlob = await new Promise((resolve) => {
-      canvas.toBlob(resolve, 'image/webp', JOURNAL_PHOTO_WEBP_QUALITY);
+      canvas.toBlob(resolve, 'image/webp', PHOTO_WEBP_QUALITY);
     });
     if (!webpBlob || webpBlob.type !== 'image/webp') return original;
 
@@ -942,7 +962,7 @@ document.getElementById('entry-photos-input').addEventListener('change', async (
   try {
     for (const file of files) {
       if (!file.type.startsWith('image/')) continue;
-      const photo = await prepareJournalPhoto(file);
+      const photo = await prepareOptimizedPhoto(file);
       entryDraftPhotos.push(photo);
     }
   } catch (error) {
@@ -956,7 +976,6 @@ document.getElementById('entry-photos-input').addEventListener('change', async (
 });
 
 function validateHighlightedAmounts() {
-  // Edytor może zapisać ten sam kolor jako HEX, RGB albo nazwę CSS.
   const normalizeColor = (value) => {
     const color = String(value || '').toLowerCase().replace(/\s+/g, '');
     if (color === 'yellow' || color === 'rgb(255,255,0)') return '#ffff00';
@@ -969,7 +988,6 @@ function validateHighlightedAmounts() {
     amountColors.has(normalizeColor(el.style.backgroundColor))
   );
 
-  // Waliduj tylko najbardziej zewnętrzne znaczniki kolorowego fragmentu.
   const highlightedRoots = highlighted.filter((el) => {
     const ownColor = normalizeColor(el.style.backgroundColor);
     return !highlighted.some((parent) =>
@@ -980,9 +998,6 @@ function validateHighlightedAmounts() {
   });
 
   for (const el of highlightedRoots) {
-    // Kolorowy fragment ma format: dowolny opis + kwota na samym końcu,
-    // np. „Rachunek za usługę 55,50”. Walidujemy wyłącznie końcowy token,
-    // a nie cały tekst fragmentu.
     const fragmentText = (el.textContent || '')
       .normalize('NFKC')
       .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -991,8 +1006,6 @@ function validateHighlightedAmounts() {
     const textBeforeAmount = amountMatch
       ? fragmentText.slice(0, amountMatch.index).trimEnd()
       : '';
-    // Nie pozwól, aby błędna kwota ze spacją, np. „48 43”, została
-    // potraktowana jako poprawne „43”.
     const splitNumber = /[\d,.]$/.test(textBeforeAmount);
     if (!amountMatch || splitNumber) {
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1007,8 +1020,6 @@ function validateHighlightedAmounts() {
 function parseJournalAmount(input, label) {
   const raw = input.value;
   if (raw.trim() === '') return 0;
-  // Kwoty wpisujemy z przecinkiem dziesiętnym. Bez kropek, spacji,
-  // separatorów tysięcy ani innych znaków, które mogłyby zmienić wartość.
   if (!/^\d+(,\d{1,2})?$/.test(raw)) {
     input.setCustomValidity(`${label}: wpisz kwotę jako liczbę, np. 300,50. Nie używaj kropek ani spacji.`);
     input.reportValidity();
@@ -1096,21 +1107,26 @@ async function renderVisitCalendar(allVisits, allChecklists = []) {
   const cells = [];
 
   if (!visitFullMonth) {
-    const now = new Date();
-    const startOfWeek = new Date(now);
-    let day = startOfWeek.getDay() - 1;
-    if (day === -1) day = 6;
-    startOfWeek.setDate(startOfWeek.getDate() - day);
+    // Okno 2-tygodniowe kotwiczymy w wybranym dniu (jak w kalendarzu dziennika),
+    // a nie w dzisiejszej dacie — dzięki temu ◀ ▶ i wybór dnia przesuwają widok.
+    const anchor = new Date(`${visitSelectedDate}T12:00:00`);
+    const startOfWeek = new Date(anchor);
+    let dow = startOfWeek.getDay() - 1;
+    if (dow === -1) dow = 6;
+    startOfWeek.setDate(startOfWeek.getDate() - dow);
+
+    const endOfWeek = new Date(startOfWeek);
+    endOfWeek.setDate(endOfWeek.getDate() + 13);
+    const fmt = (d) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
+    label.textContent = `${fmt(startOfWeek)} – ${fmt(endOfWeek)} ${endOfWeek.getFullYear()}`;
 
     for (let i = 0; i < 14; i++) {
       const dObj = new Date(startOfWeek);
       dObj.setDate(dObj.getDate() + i);
-      const y = dObj.getFullYear();
-      const m = String(dObj.getMonth() + 1).padStart(2, '0');
-      const d = String(dObj.getDate()).padStart(2, '0');
-      cells.push({ dateStr: `${y}-${m}-${d}`, dayNum: dObj.getDate(), empty: false });
+      cells.push({ dateStr: formatDateISO(dObj), dayNum: dObj.getDate(), empty: false });
     }
   } else {
+    label.textContent = `${MONTH_NAMES[visitMonth]} ${visitYear}`;
     const first = new Date(visitYear, visitMonth, 1);
     const last = new Date(visitYear, visitMonth + 1, 0);
     let offset = first.getDay() - 1;
@@ -1184,8 +1200,6 @@ async function renderVisitCalendar(allVisits, allChecklists = []) {
       longPressTimer = null;
     };
 
-    // Dotyk ma osobną obsługę: Firefox na Androidzie może wysłać
-    // pointercancel w trakcie natywnej obsługi długiego przytrzymania.
     div.addEventListener('pointerdown', (event) => {
       if (event.pointerType === 'touch') return;
       if (event.button !== undefined && event.button !== 0) return;
@@ -1303,7 +1317,9 @@ async function refreshWizyty() {
 
   document.getElementById('visit-selected-day-title').textContent = visitSelectedDate;
   const visitTodayButton = document.getElementById('btn-visit-today');
-  if (visitTodayButton) visitTodayButton.hidden = visitSelectedDate === todayISO();
+  const now = new Date();
+  const isDifferentVisitMonth = visitFullMonth && (visitYear !== now.getFullYear() || visitMonth !== now.getMonth());
+  if (visitTodayButton) visitTodayButton.hidden = (visitSelectedDate === todayISO() && !isDifferentVisitMonth);
   const dayVisits = allVisits.filter((v) => v.date === visitSelectedDate);
 
   const alldayZone = document.getElementById('visit-allday-zone');
@@ -1334,7 +1350,6 @@ async function refreshWizyty() {
     else slots.get(minutesToSlotKey(mins)).push(v);
   }
 
-  const now = new Date();
   const isToday = visitSelectedDate === todayISO();
   const nowMins = now.getHours() * 60 + now.getMinutes();
   const activeSlot = isToday && nowMins >= startMin && nowMins <= endMin ? minutesToSlotKey(nowMins) : null;
@@ -1672,10 +1687,13 @@ async function loadRemanent() {
   tbody.innerHTML = '';
 
   let totalValue = 0;
+  let displayedLp = 0; // Numeracja widocznych wierszy, niezależna od filtra.
 
   items.forEach((item, idx) => {
     totalValue += Number(item.value) || 0;
     if (filterQ && !(item.name || '').toLowerCase().includes(filterQ)) return;
+
+    displayedLp += 1;
 
     const qty = Number(item.quantity) || 0;
     const actual = Number(item.actual_quantity) || 0;
@@ -1693,7 +1711,7 @@ async function loadRemanent() {
     const imgTag = item.image_data ? `<img src="${item.image_data}" class="thumb-img" alt="" />` : '';
 
     tr.innerHTML = `
-      <td>${idx + 1}</td>
+      <td>${displayedLp}</td>
       <td>${imgTag}<strong>${escapeHtml(item.name)}</strong></td>
       <td class="center">${escapeHtml(item.unit)}</td>
       <td class="num">${price.toFixed(2)}</td>
@@ -1984,7 +2002,7 @@ async function loadWyceny() {
     });
     tr.querySelector('.btn-del-wyc').addEventListener('click', async (e) => {
       e.stopPropagation();
-      if (!confirm(`Usunąć pozycję \"${r.name}\" z wyceny?`)) return;
+      if (!confirm(`Usunąć pozycję "${r.name}" z wyceny?`)) return;
       await DB.deleteValuationItem(r.id);
       loadWyceny();
     });
@@ -2357,19 +2375,22 @@ document.getElementById('note-checklist-items').addEventListener('click', (event
 
 document.getElementById('note-photos-input').addEventListener('change', async (event) => {
   const files = Array.from(event.target.files || []);
-  for (const file of files) {
-    if (!file.type.startsWith('image/')) continue;
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error('Nie udało się odczytać zdjęcia.'));
-      reader.readAsDataURL(file);
-    });
-    noteDraftPhotos.push({ dataUrl, name: file.name, type: file.type, size: file.size });
+  const inputEl = event.target;
+  inputEl.disabled = true;
+  try {
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      const photo = await prepareOptimizedPhoto(file);
+      noteDraftPhotos.push(photo);
+    }
+  } catch (error) {
+    alert(error.message || 'Nie udało się dodać zdjęcia.');
+  } finally {
+    inputEl.disabled = false;
+    inputEl.value = '';
+    renderNotePhotoPreview();
+    scheduleFormDraftSave();
   }
-  event.target.value = '';
-  renderNotePhotoPreview();
-  scheduleFormDraftSave();
 });
 
 document.getElementById('btn-save-note').addEventListener('click', async () => {
@@ -2735,8 +2756,6 @@ document.addEventListener('input', (event) => {
 document.addEventListener('change', (event) => {
   if (event.target.closest('.modal-backdrop')) scheduleFormDraftSave();
 });
-// Ostatnia próba zapisu przy przejściu aplikacji w tło. Podstawową ochroną
-// pozostaje zapis po każdej zmianie formularza, nie to zdarzenie.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     clearTimeout(formDraftSaveTimer);
@@ -2746,6 +2765,14 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => {
   clearTimeout(formDraftSaveTimer);
   persistOpenFormDraft().catch((err) => console.warn('Błąd zapisu wersji roboczej przy zamykaniu:', err));
+});
+window.addEventListener('beforeunload', (event) => {
+  const hasOpenForm = DRAFTABLE_MODAL_IDS.some((id) => document.getElementById(id)?.classList.contains('open'))
+    || document.getElementById('day-checklist-modal')?.classList.contains('open');
+  if (hasOpenForm && isActiveSession()) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
 });
 
 async function restoreOpenFormDraft() {
@@ -2786,8 +2813,6 @@ async function restoreOpenFormDraft() {
     }
   }
 
-  // Checklista dnia ma własny model roboczy (tablicę zadań), dlatego
-  // przywracamy ją osobno, jeśli nie ma innego otwartego formularza.
   if (!restoredForm) {
     try {
       const checklist = await DB.getRawSetting('active_checklist_draft', null);
@@ -2800,7 +2825,6 @@ async function restoreOpenFormDraft() {
   }
 }
 
-// Po świadomym zamknięciu formularza usuwamy jego wersję roboczą.
 const draftModalObserver = new MutationObserver((mutations) => {
   for (const mutation of mutations) {
     if (mutation.attributeName !== 'class') continue;
@@ -2834,9 +2858,6 @@ async function finalizeSessionLogin(password) {
 
   await loadSettingsUI();
   await refreshDziennik();
-  // Widok Kalendarz / Wizyty jest domyślną zakładką, więc odśwież go
-  // również po odblokowaniu bazy. Wcześniej renderował się dopiero po
-  // ręcznej zmianie daty lub miesiąca.
   await refreshWizyty();
   await restoreOpenFormDraft();
 }
@@ -2847,8 +2868,6 @@ document.getElementById('btn-auth-resume').addEventListener('click', async () =>
     return;
   }
   try {
-    // Hasło nie jest przechowywane lokalnie. Przy wznowieniu nie jest potrzebne;
-    // zostanie poproszone dopiero przy eksporcie/wylogowaniu, jeśli go nie podano.
     markActiveSession();
     await finalizeSessionLogin(null);
   } catch (err) {
@@ -2862,6 +2881,11 @@ document.getElementById('btn-auth-unlock').addEventListener('click', async () =>
     alert('Wpisz hasło.');
     return;
   }
+
+  const unlockBtn = document.getElementById('btn-auth-unlock');
+  const origLabel = unlockBtn.textContent;
+  unlockBtn.disabled = true;
+  unlockBtn.textContent = 'Odszyfrowuję…';
 
   try {
     let fileText = null;
@@ -2902,6 +2926,9 @@ document.getElementById('btn-auth-unlock').addEventListener('click', async () =>
     await finalizeSessionLogin(pass);
   } catch (err) {
     alert('Nie udało się otworzyć bazy: ' + err.message);
+  } finally {
+    unlockBtn.disabled = false;
+    unlockBtn.textContent = origLabel;
   }
 });
 
@@ -2970,7 +2997,6 @@ async function performLogoutAndSave(pass) {
   confirmButton.disabled = true;
   confirmButton.textContent = 'Zapisuję kopię…';
   try {
-    // Dopnij ostatnią zmianę formularza przed przygotowaniem kopii do wylogowania.
     await persistOpenFormDraft();
     const mode = await writeEncryptedDatabaseToDisk(pass);
     if (mode === 'download') {
@@ -2978,8 +3004,6 @@ async function performLogoutAndSave(pass) {
       if (!downloaded) return;
     }
 
-    // Dopiero po poprawnym przygotowaniu kopii (i potwierdzeniu pobrania,
-    // gdy nie ma dostępu do folderu) kończymy sesję i czyścimy IndexedDB.
     await DB.clearWorkingData();
     try { localStorage.removeItem(ACTIVE_SESSION_KEY); } catch (_) {}
     sessionActiveInMemory = false;
@@ -3088,6 +3112,10 @@ document.getElementById('btn-connect-syncthing').addEventListener('click', async
 });
 
 async function exportEncryptedBackup(pass) {
+  const exportBtn = document.getElementById('btn-export-encrypted');
+  const origLabel = exportBtn.textContent;
+  exportBtn.disabled = true;
+  exportBtn.textContent = 'Szyfruję…';
   try {
     const snapshot = await DB.exportFullSnapshot();
     const encryptedText = await encryptBackupObject(snapshot, pass);
@@ -3115,6 +3143,9 @@ async function exportEncryptedBackup(pass) {
     await DB.commitRevision(snapshot.revision);
   } catch (err) {
     alert('Błąd szyfrowania: ' + err.message);
+  } finally {
+    exportBtn.disabled = false;
+    exportBtn.textContent = origLabel;
   }
 }
 
@@ -3127,106 +3158,52 @@ document.getElementById('btn-export-encrypted').addEventListener('click', async 
   await exportEncryptedBackup(pass);
 });
 
-// === IMPORT JAWNEGO JSON-A Z KONWERTERA DESKTOP ===
-function validateDesktopMigrationSnapshot(snapshot) {
-  const requiredStores = [
-    'transactions', 'inventory', 'settings', 'visits', 'notes',
-    'valuation_items', 'valuation_archive'
-  ];
 
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-    throw new Error('Plik nie zawiera prawidłowego obiektu JSON.');
-  }
-  if (snapshot.app !== 'Moje Biuro PWA') {
-    throw new Error('To nie jest plik migracyjny aplikacji Moje Biuro.');
-  }
-  if (snapshot.schema_version !== 3) {
-    throw new Error(`Nieobsługiwana wersja schematu (${snapshot.schema_version ?? 'brak'}). Oczekiwana wersja: 3.`);
-  }
-
-  for (const name of requiredStores) {
-    if (!Array.isArray(snapshot[name])) {
-      throw new Error(`Brak wymaganej tabeli „${name}” lub tabela nie jest tablicą.`);
-    }
-  }
-
-  // Sprawdzamy wyłącznie strukturę i klucze techniczne. Nie odczytujemy,
-  // nie wyświetlamy ani nie przeliczamy kwot i treści wpisów.
-  for (const name of requiredStores) {
-    const rows = snapshot[name];
-    const seen = new Set();
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      if (!row || typeof row !== 'object' || Array.isArray(row)) {
-        throw new Error(`Nieprawidłowy rekord w tabeli „${name}” (wiersz ${i + 1}).`);
-      }
-
-      const key = name === 'settings' ? row.key : row.id;
-      if (name === 'settings') {
-        if (typeof key !== 'string' || !key.trim()) {
-          throw new Error(`Brak klucza ustawienia (wiersz ${i + 1}).`);
-        }
-      } else if (!Number.isSafeInteger(Number(key)) || Number(key) < 1) {
-        throw new Error(`Nieprawidłowy identyfikator w tabeli „${name}” (wiersz ${i + 1}).`);
-      }
-
-      const normalizedKey = String(key);
-      if (seen.has(normalizedKey)) {
-        throw new Error(`Powtórzony klucz w tabeli „${name}”: ${normalizedKey}.`);
-      }
-      seen.add(normalizedKey);
-    }
-  }
-
-  return requiredStores;
+function formatBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1).replace('.', ',')} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`;
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2).replace('.', ',')} GB`;
 }
 
-document.getElementById('btn-import-desktop-json').addEventListener('click', async () => {
-  const fileInput = document.getElementById('desktop-json-file');
-  const file = fileInput.files && fileInput.files[0];
-  if (!file) {
-    alert('Wskaż plik core_PWA_import.json wygenerowany przez konwerter.');
-    return;
-  }
+async function refreshDatabaseSizeUI() {
+  const box = document.getElementById('db-size-summary');
+  if (!box) return;
+  box.innerHTML = '<div style="color:#7f8c8d;">Obliczanie rozmiaru bazy…</div>';
 
   try {
-    const rawText = await file.text();
-    let snapshot;
-    try {
-      snapshot = JSON.parse(rawText);
-    } catch (_) {
-      throw new Error('Plik nie jest poprawnym JSON-em. Wybierz jawny plik core_PWA_import.json, a nie zaszyfrowaną kopię PWA.');
-    }
+    const stats = await DB.getDatabaseStats();
+    const photoPct = stats.totalBytes > 0 ? Math.min(100, (stats.photoBytes / stats.totalBytes) * 100) : 0;
+    const warningHtml = stats.totalBytes > 40 * 1024 * 1024
+      ? `<div style="color:#c0392b; font-weight:700; font-size:12px;">⚠️ Baza przekracza 40 MB — eksport i szyfrowanie na telefonie mogą zająć kilka sekund.</div>`
+      : '';
 
-    const stores = validateDesktopMigrationSnapshot(snapshot);
-    const count = stores.reduce((sum, name) => sum + snapshot[name].length, 0);
-    const summary = stores.map(name => `${name}: ${snapshot[name].length}`).join('\n');
+    const browserInfo = stats.browserUsageBytes !== null
+      ? `<div style="font-size:12px; color:#7f8c8d;">Zajętość pamięci przeglądarki (z cache PWA): <strong>${formatBytes(stats.browserUsageBytes)}</strong></div>`
+      : '';
 
-    const confirmed = confirm(
-      'Import zastąpi wszystkie obecne dane w tej przeglądarce.\n\n' +
-      `Plik: ${file.name}\nLiczba rekordów łącznie: ${count}\n\n${summary}\n\n` +
-      'Kwoty i treści rekordów nie będą wyświetlane ani przeliczane. Kontynuować?'
-    );
-    if (!confirmed) return;
-
-    // Całość jest zapisywana jedną transakcją IndexedDB przez istniejącą
-    // metodę DB.restoreFullSnapshot. W razie błędu transakcja zostanie cofnięta.
-    await DB.restoreFullSnapshot(snapshot, { force: true });
-    markActiveSession();
-
-    await loadSettingsUI();
-    await refreshDziennik();
-    await refreshWizyty();
-    await loadRemanent();
-    await loadWyceny();
-    await loadNotes();
-
-    fileInput.value = '';
-    alert('Migracja zakończona. Dane zostały wczytane do lokalnej bazy PWA. Sprawdź teraz widoki i raporty w aplikacji.');
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+        <span>Rozmiar danych bazy:</span>
+        <strong style="font-size:18px;">${formatBytes(stats.totalBytes)}</strong>
+      </div>
+      <div style="height:10px; background:#ecf0f1; border-radius:999px; overflow:hidden;">
+        <div style="height:100%; width:${photoPct.toFixed(1)}%; background:#e67e22;"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; font-size:12px; color:#555;">
+        <span>🖼️ Zdjęcia (${stats.photoCount} szt.): <strong>${formatBytes(stats.photoBytes)}</strong> (${photoPct.toFixed(0)}%)</span>
+        <span>📝 Dane tekstowe (${stats.recordCount} rek.): <strong>${formatBytes(stats.textBytes)}</strong></span>
+      </div>
+      ${browserInfo}
+      ${warningHtml}
+    `;
   } catch (err) {
-    alert('Nie udało się zaimportować pliku migracyjnego: ' + err.message);
+    box.innerHTML = `<div style="color:#c0392b;">Nie udało się obliczyć rozmiaru: ${escapeHtml(err.message)}</div>`;
   }
-});
+}
+
+document.getElementById('btn-refresh-db-size')?.addEventListener('click', refreshDatabaseSizeUI);
 
 document.getElementById('btn-import-encrypted').addEventListener('click', async () => {
   const fileInput = document.getElementById('restore-file-input');
@@ -3239,6 +3216,11 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
     alert('Podaj hasło do odszyfrowania pliku.');
     return;
   }
+
+  const importBtn = document.getElementById('btn-import-encrypted');
+  const origLabel = importBtn.textContent;
+  importBtn.disabled = true;
+  importBtn.textContent = 'Odszyfrowuję…';
 
   try {
     const text = await fileInput.files[0].text();
@@ -3264,6 +3246,9 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
     alert('Kopia zapasowa została pomyślnie odszyfrowana i wczytana!');
   } catch (err) {
     alert(err.message);
+  } finally {
+    importBtn.disabled = false;
+    importBtn.textContent = origLabel;
   }
 });
 
@@ -3351,14 +3336,30 @@ document.getElementById('btn-check-update').addEventListener('click', async () =
 // ZDARZENIA NAWIGACJI I INICJALIZACJA
 // =======================================================
 document.getElementById('cal-prev').addEventListener('click', () => {
-  if (!journalFullMonth) { const d = new Date(`${selectedDate}T12:00:00`); d.setDate(d.getDate() - 14); selectedDate = d.toISOString().slice(0,10); viewYear = d.getFullYear(); viewMonth = d.getMonth(); }
-  else { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } }
+  if (!journalFullMonth) {
+    const d = new Date(`${selectedDate}T12:00:00`);
+    d.setDate(d.getDate() - 14);
+    selectedDate = formatDateISO(d);
+    viewYear = d.getFullYear();
+    viewMonth = d.getMonth();
+  } else {
+    viewMonth--;
+    if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+  }
   refreshDziennik();
 });
 
 document.getElementById('cal-next').addEventListener('click', () => {
-  if (!journalFullMonth) { const d = new Date(`${selectedDate}T12:00:00`); d.setDate(d.getDate() + 14); selectedDate = d.toISOString().slice(0,10); viewYear = d.getFullYear(); viewMonth = d.getMonth(); }
-  else { viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } }
+  if (!journalFullMonth) {
+    const d = new Date(`${selectedDate}T12:00:00`);
+    d.setDate(d.getDate() + 14);
+    selectedDate = formatDateISO(d);
+    viewYear = d.getFullYear();
+    viewMonth = d.getMonth();
+  } else {
+    viewMonth++;
+    if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+  }
   refreshDziennik();
 });
 
@@ -3373,7 +3374,9 @@ document.getElementById('btn-today').addEventListener('click', () => {
 
 document.getElementById('btn-toggle-journal-cal').addEventListener('click', () => {
   journalFullMonth = !journalFullMonth;
-  const [y, m] = selectedDate.split('-').map(Number); viewYear = y; viewMonth = m - 1;
+  const [y, m] = selectedDate.split('-').map(Number);
+  viewYear = y;
+  viewMonth = m - 1;
   refreshDziennik();
 });
 
@@ -3401,14 +3404,32 @@ document.getElementById('btn-toggle-vcal').addEventListener('click', (e) => {
 });
 
 document.getElementById('vcal-prev').addEventListener('click', () => {
-  visitMonth--;
-  if (visitMonth < 0) { visitMonth = 11; visitYear--; }
+  if (!visitFullMonth) {
+    const d = new Date(`${visitSelectedDate}T12:00:00`);
+    d.setDate(d.getDate() - 14);
+    visitSelectedDate = formatDateISO(d);
+    visitYear = d.getFullYear();
+    visitMonth = d.getMonth();
+  } else {
+    visitMonth--;
+    if (visitMonth < 0) { visitMonth = 11; visitYear--; }
+  }
+  expandedVisitId = null;
   refreshWizyty();
 });
 
 document.getElementById('vcal-next').addEventListener('click', () => {
-  visitMonth++;
-  if (visitMonth > 11) { visitMonth = 0; visitYear++; }
+  if (!visitFullMonth) {
+    const d = new Date(`${visitSelectedDate}T12:00:00`);
+    d.setDate(d.getDate() + 14);
+    visitSelectedDate = formatDateISO(d);
+    visitYear = d.getFullYear();
+    visitMonth = d.getMonth();
+  } else {
+    visitMonth++;
+    if (visitMonth > 11) { visitMonth = 0; visitYear++; }
+  }
+  expandedVisitId = null;
   refreshWizyty();
 });
 
@@ -3436,11 +3457,10 @@ function attachDaySwipe(element, getDate, setDate) {
     if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
     const d = new Date(`${getDate()}T12:00:00`);
     d.setDate(d.getDate() + (dx < 0 ? 1 : -1));
-    setDate(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+    setDate(formatDateISO(d));
   }, { passive: true });
 }
-// Gesty zmiany dnia są wyłączone w Dzienniku, aby przewijanie długich zdarzeń
-// nie powodowało przypadkowego przełączania daty. W Kalendarzu pozostają aktywne.
+
 attachDaySwipe(document.querySelector('#view-wizyty .visits-day-panel'), () => visitSelectedDate, (date) => {
   visitSelectedDate = date;
   const [y, m] = date.split('-').map(Number); visitYear = y; visitMonth = m - 1;
@@ -3450,7 +3470,6 @@ attachDaySwipe(document.querySelector('#view-wizyty .visits-day-panel'), () => v
 
 async function init() {
   const currY = new Date().getFullYear();
-  //const dzYearSel = document.getElementById('dziennik-year-select');
   const remYearSel = document.getElementById('remanent-year-select');
   const financeYearSel = document.getElementById('finance-year-select');
   const financeTabs = Array.from(document.querySelectorAll('[data-finance-tab]'));
@@ -3468,16 +3487,13 @@ async function init() {
   setFinanceTab('colored');
 
   for (let y = currY - 2; y <= currY + 4; y++) {
-    const opt1 = new Option(String(y), String(y));
     const opt2 = new Option(String(y), String(y));
     const opt3 = new Option(String(y), String(y));
-    if (y === currY) { opt1.selected = true; opt2.selected = true; opt3.selected = true; }
-    //dzYearSel.add(opt1);
+    if (y === currY) { opt2.selected = true; opt3.selected = true; }
     remYearSel.add(opt2);
     financeYearSel.add(opt3);
   }
 
-  //dzYearSel.addEventListener('change', refreshYearlyReport);
   financeYearSel.addEventListener('change', refreshFinanse);
   remYearSel.addEventListener('change', loadRemanent);
 

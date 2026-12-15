@@ -1006,7 +1006,7 @@ html.dark-theme .checklist-edit-row > input[type="text"] { color:#e5eaf0; }
 html.dark-theme .checklist-edit-row.is-done { background:#263d33 !important; }
 html.dark-theme .day-checklist-chip.pending { background:#493b2d !important; color:#ffe0bd !important; }
 html.dark-theme .day-checklist-chip.complete { background:#294438 !important; color:#c8f0d7 !important; }
-html.dark-theme .visit-cell.selected { background:rgba(230,126,34,.30); color:#ffe0bd; border-color:rgba(255,166,77,.8); }
+
 html.dark-theme .visit-cell.today.selected { background:rgba(230,126,34,.38); }
 html.dark-theme .btn-neutral { background:#465665; color:#f1f5f8; }
 html.dark-theme .btn-neutral:hover { background:#536777; }
@@ -1401,6 +1401,8 @@ html.dark-theme .note-badge-pin {
   display: flex;
   align-items: center;
   gap: 8px;
+  font-size: 13px;
+  padding: 2px 0;
 }
 .note-checklist-edit-row input[type="checkbox"],
 .note-checklist-card-item input[type="checkbox"] {
@@ -1438,10 +1440,6 @@ html.dark-theme .note-badge-pin {
 }
 .note-checklist-heading small {
   color: #687782;
-}
-.note-checklist-card-item {
-  font-size: 13px;
-  padding: 2px 0;
 }
 .note-card.note-checklist-pending {
   border-left-color: #e0a12b;

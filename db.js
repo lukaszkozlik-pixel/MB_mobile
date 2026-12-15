@@ -795,6 +795,8 @@ export const DB = {
     const prevRev = Number(await this.getRawSetting('local_revision', 0)) || 0;
     const nextRev = prevRev + 1;
 
+    try { await this.commitRevision(nextRev); } catch (_) {}
+    
     return {
       app: 'Moje Biuro PWA',
       schema_version: 3,
@@ -887,5 +889,63 @@ export const DB = {
       tx.onerror = () => reject(tx.error || new Error('Nie udało się wyczyścić lokalnej bazy.'));
       tx.onabort = () => reject(tx.error || new Error('Czyszczenie lokalnej bazy zostało przerwane.'));
     });
+  },
+
+  async getDatabaseStats() {
+    const db = await openDB();
+    const storeNames = [
+      'transactions', 'inventory', 'settings', 'visits',
+      'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
+    ];
+    const encoder = new TextEncoder();
+
+    let totalBytes = 0;
+    let photoBytes = 0;
+    let photoCount = 0;
+    let recordCount = 0;
+
+    const getStrBytes = (str) => (typeof str === 'string' ? encoder.encode(str).length : 0);
+
+    for (const name of storeNames) {
+      const rows = await reqToPromise(db.transaction(name, 'readonly').objectStore(name).getAll());
+      recordCount += rows.length;
+
+      for (const row of rows) {
+        totalBytes += getStrBytes(JSON.stringify(row));
+
+        if ((name === 'transactions' || name === 'notes') && Array.isArray(row.photos)) {
+          for (const p of row.photos) {
+            const dataUrl = typeof p === 'string' ? p : (p?.dataUrl || p?.data_url || p?.src || '');
+            if (dataUrl) {
+              photoBytes += getStrBytes(dataUrl);
+              photoCount++;
+            }
+          }
+        } else if (name === 'inventory' && row.image_data) {
+          photoBytes += getStrBytes(row.image_data);
+          photoCount++;
+        }
+      }
+    }
+
+    let browserQuotaBytes = null;
+    let browserUsageBytes = null;
+    if (navigator.storage && typeof navigator.storage.estimate === 'function') {
+      try {
+        const est = await navigator.storage.estimate();
+        browserUsageBytes = est.usage ?? null;
+        browserQuotaBytes = est.quota ?? null;
+      } catch (_) {}
+    }
+
+    return {
+      totalBytes,
+      photoBytes,
+      textBytes: Math.max(0, totalBytes - photoBytes),
+      photoCount,
+      recordCount,
+      browserUsageBytes,
+      browserQuotaBytes
+    };
   }
 };
