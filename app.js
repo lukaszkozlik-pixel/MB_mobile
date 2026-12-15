@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.3';
+const APP_VERSION = '4.3.6';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -872,21 +872,87 @@ document.getElementById('btn-apply-custom-colors').addEventListener('click', () 
 document.getElementById('btn-add-entry').addEventListener('click', () => openEntryModal(null));
 document.getElementById('btn-cancel-entry').addEventListener('click', () => entryModal.classList.remove('open'));
 
+// Zdjęcia w Dzienniku zapisujemy jako WebP 93%, bez zmiany wymiarów.
+// Jeśli przeglądarka nie obsługuje dekodowania/enkodowania danego formatu,
+// zachowujemy oryginalny plik zamiast ryzykować utratę zdjęcia.
+const JOURNAL_PHOTO_WEBP_QUALITY = 0.93;
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Nie udało się odczytać zdjęcia.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function prepareJournalPhoto(file) {
+  const original = {
+    dataUrl: await readFileAsDataUrl(file),
+    name: file.name,
+    type: file.type || 'application/octet-stream',
+    size: file.size
+  };
+
+  // Nie przetwarzamy GIF-ów (mogą być animowane), SVG ani formatów,
+  // których obsługa przez canvas bywa niejednoznaczna.
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes((file.type || '').toLowerCase())) return original;
+  if (typeof createImageBitmap !== 'function') return original;
+
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+    if (!bitmap.width || !bitmap.height) return original;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d');
+    if (!context) return original;
+    context.drawImage(bitmap, 0, 0);
+
+    const webpBlob = await new Promise((resolve) => {
+      canvas.toBlob(resolve, 'image/webp', JOURNAL_PHOTO_WEBP_QUALITY);
+    });
+    if (!webpBlob || webpBlob.type !== 'image/webp') return original;
+
+    const dataUrl = await readFileAsDataUrl(webpBlob);
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'zdjecie';
+    return {
+      dataUrl,
+      name: `${baseName}.webp`,
+      type: 'image/webp',
+      size: webpBlob.size,
+      originalSize: file.size,
+      width: bitmap.width,
+      height: bitmap.height
+    };
+  } catch (error) {
+    console.warn('Nie udało się skompresować zdjęcia do WebP — zachowano oryginał.', error);
+    return original;
+  } finally {
+    if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+  }
+}
+
 document.getElementById('entry-photos-input').addEventListener('change', async (event) => {
   const files = Array.from(event.target.files || []);
-  for (const file of files) {
-    if (!file.type.startsWith('image/')) continue;
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error('Nie udało się odczytać zdjęcia.'));
-      reader.readAsDataURL(file);
-    });
-    entryDraftPhotos.push({ dataUrl, name: file.name, type: file.type, size: file.size });
+  const addButton = document.getElementById('entry-photos-input');
+  addButton.disabled = true;
+  try {
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      const photo = await prepareJournalPhoto(file);
+      entryDraftPhotos.push(photo);
+    }
+  } catch (error) {
+    alert(error.message || 'Nie udało się dodać zdjęcia.');
+  } finally {
+    addButton.disabled = false;
+    event.target.value = '';
+    renderEntryPhotoPreview();
+    scheduleFormDraftSave();
   }
-  event.target.value = '';
-  renderEntryPhotoPreview();
-  scheduleFormDraftSave();
 });
 
 function validateHighlightedAmounts() {
@@ -1178,15 +1244,24 @@ function buildVisitChip(v) {
 
 function buildVisitPopover(v) {
   const isPriv = v.type === 'prywatny';
+  const address = String(v.address || '').trim();
+  const phone = String(v.client || '').trim();
+  const phoneHref = phone.replace(/[^+\d]/g, '');
+  const addressLink = address
+    ? `<a class="visit-action-link visit-geo-link" href="geo:0,0?q=${encodeURIComponent(address)}" aria-label="Otwórz adres na mapie">${escapeHtml(address)} ↗</a>`
+    : 'Brak adresu';
+  const phoneLink = phone && phone !== 'Brak numeru' && phoneHref.replace(/\D/g, '').length >= 3
+    ? `<a class="visit-action-link visit-tel-link" href="tel:${escapeHtml(phoneHref)}">${escapeHtml(phone)} ↗</a>`
+    : escapeHtml(phone || 'Brak numeru');
   return `
     <div class="visit-popover ${isPriv ? 'prywatny' : ''}" data-popover-id="${v.id}">
       <div class="row-gap" style="justify-content:space-between; margin-bottom:6px;">
         <strong style="color:${isPriv ? '#2980b9' : '#d35400'};">
-          ${v.all_day ? '📅 Cały dzień' : `🕒 ${escapeHtml(v.time || '')}`} · ${escapeHtml(v.address || 'Brak adresu')}
+          ${v.all_day ? '📅 Cały dzień' : `🕒 ${escapeHtml(v.time || '')}`} · ${addressLink}
         </strong>
         <button type="button" class="btn btn-neutral btn-sm btn-close-pop">✕</button>
       </div>
-      <div style="font-size:13px; margin-bottom:4px;">📞 ${escapeHtml(v.client || 'Brak numeru')}</div>
+      <div style="font-size:13px; margin-bottom:4px;">📞 ${phoneLink}</div>
       ${v.description ? `<div style="font-size:13px; color:#444; white-space:pre-wrap; margin-bottom:8px;">${escapeHtml(v.description)}</div>` : ''}
       <div class="row-gap">
         <button type="button" class="btn btn-warning btn-sm btn-edit-visit" data-id="${v.id}">✏️ Edytuj</button>
@@ -2170,6 +2245,7 @@ document.getElementById('btn-wycena-pdf').addEventListener('click', async () => 
 // =======================================================
 const noteModal = document.getElementById('note-modal');
 let noteDraftPhotos = [];
+let noteDraftChecklist = [];
 let noteLightboxPhotos = [];
 let noteLightboxIndex = 0;
 
@@ -2207,6 +2283,20 @@ function renderNotePhotoPreview() {
   });
 }
 
+function renderNoteChecklistEditor() {
+  const host = document.getElementById('note-checklist-items');
+  if (!host) return;
+  const pending = noteDraftChecklist.filter((item) => !item.done);
+  const completed = noteDraftChecklist.filter((item) => item.done);
+  noteDraftChecklist = [...pending, ...completed];
+  host.innerHTML = noteDraftChecklist.map((item, index) => `
+    <div class="note-checklist-edit-row ${item.done ? 'is-done' : ''}" data-task-index="${index}">
+      <input type="checkbox" class="note-checklist-edit-done" ${item.done ? 'checked' : ''} aria-label="Oznacz zadanie jako wykonane" />
+      <input type="text" class="note-checklist-edit-text" value="${escapeHtml(item.text)}" placeholder="Treść zadania..." aria-label="Treść zadania" />
+      <button type="button" class="btn btn-danger btn-sm note-checklist-edit-delete" aria-label="Usuń zadanie">✕</button>
+    </div>`).join('');
+}
+
 function openNoteModal(note = null) {
   document.getElementById('note-modal-title').textContent = note && note.id ? 'Edytuj notatkę' : 'Nowa notatka';
   document.getElementById('note-id').value = note && note.id ? note.id : '';
@@ -2216,13 +2306,54 @@ function openNoteModal(note = null) {
   document.getElementById('note-urgent').checked = note ? Boolean(note.urgent) : false;
   document.getElementById('note-content').value = note ? (note.content || '') : '';
   noteDraftPhotos = note && Array.isArray(note.photos) ? note.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+  noteDraftChecklist = note && Array.isArray(note.checklist) ? note.checklist.map((item) => ({ ...item, text: String(item.text || ''), done: Boolean(item.done) })) : [];
   document.getElementById('note-photos-input').value = '';
+  document.getElementById('note-checklist-new-task').value = '';
   renderNotePhotoPreview();
+  renderNoteChecklistEditor();
   noteModal.classList.add('open');
 }
 
 document.getElementById('btn-add-note').addEventListener('click', () => openNoteModal(null));
 document.getElementById('btn-cancel-note').addEventListener('click', () => noteModal.classList.remove('open'));
+
+function addNoteChecklistTask() {
+  const input = document.getElementById('note-checklist-new-task');
+  const text = input.value.trim();
+  if (!text) return;
+  noteDraftChecklist.push({ id: `note-task-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, done: false });
+  input.value = '';
+  renderNoteChecklistEditor();
+  scheduleFormDraftSave();
+  input.focus();
+}
+document.getElementById('btn-add-note-checklist-task').addEventListener('click', addNoteChecklistTask);
+document.getElementById('note-checklist-new-task').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') { event.preventDefault(); addNoteChecklistTask(); }
+});
+document.getElementById('note-checklist-items').addEventListener('input', (event) => {
+  const row = event.target.closest('.note-checklist-edit-row');
+  if (!row || !event.target.classList.contains('note-checklist-edit-text')) return;
+  const item = noteDraftChecklist[Number(row.dataset.taskIndex)];
+  if (item) item.text = event.target.value;
+  scheduleFormDraftSave();
+});
+document.getElementById('note-checklist-items').addEventListener('change', (event) => {
+  const row = event.target.closest('.note-checklist-edit-row');
+  if (!row || !event.target.classList.contains('note-checklist-edit-done')) return;
+  const item = noteDraftChecklist[Number(row.dataset.taskIndex)];
+  if (item) item.done = event.target.checked;
+  renderNoteChecklistEditor();
+  scheduleFormDraftSave();
+});
+document.getElementById('note-checklist-items').addEventListener('click', (event) => {
+  const button = event.target.closest('.note-checklist-edit-delete');
+  if (!button) return;
+  const row = button.closest('.note-checklist-edit-row');
+  noteDraftChecklist.splice(Number(row.dataset.taskIndex), 1);
+  renderNoteChecklistEditor();
+  scheduleFormDraftSave();
+});
 
 document.getElementById('note-photos-input').addEventListener('change', async (event) => {
   const files = Array.from(event.target.files || []);
@@ -2249,6 +2380,7 @@ document.getElementById('btn-save-note').addEventListener('click', async () => {
     pinned: document.getElementById('note-pinned').checked,
     urgent: document.getElementById('note-urgent').checked,
     content: document.getElementById('note-content').value.trim(),
+    checklist: noteDraftChecklist.map((item) => ({ ...item, text: String(item.text || '').trim() })).filter((item) => item.text),
     photos: noteDraftPhotos
   };
   if (id) await DB.updateNote(id, payload);
@@ -2433,7 +2565,7 @@ async function loadNotes() {
       const cat = String(n.category || 'Ogólne').toLowerCase();
       if (catFilter && cat !== catFilter) return false;
       if (!q) return true;
-      return `${n.title || ''} ${n.content || ''} ${n.category || ''}`.toLowerCase().includes(q);
+      return `${n.title || ''} ${n.content || ''} ${n.category || ''} ${(n.checklist || []).map((item) => item.text).join(' ')}`.toLowerCase().includes(q);
     })
     .sort((a, b) => {
       const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
@@ -2451,7 +2583,10 @@ async function loadNotes() {
     const photos = Array.isArray(n.photos) ? n.photos.map(normalizeNotePhoto).filter(Boolean) : [];
     const categoryLabel = escapeHtml(n.category || 'Ogólne');
     const div = document.createElement('div');
-    div.className = `note-card ${n.urgent ? 'urgent' : ''} ${n.pinned ? 'pinned' : ''}`;
+    const checklist = Array.isArray(n.checklist) ? n.checklist.filter((item) => String(item.text || '').trim()) : [];
+    const checklistDone = checklist.filter((item) => item.done).length;
+    const checklistComplete = checklist.length > 0 && checklistDone === checklist.length;
+    div.className = `note-card ${n.urgent ? 'urgent' : ''} ${n.pinned ? 'pinned' : ''} ${checklist.length ? (checklistComplete ? 'note-checklist-complete' : 'note-checklist-pending') : ''}`;
     div.innerHTML = `
       <div class="row-gap" style="justify-content:space-between; margin-bottom:6px;">
         <div class="row-gap" style="gap:6px;">
@@ -2462,6 +2597,7 @@ async function loadNotes() {
         <small style="color:#7f8c8d;">${escapeHtml((n.created_at || '').slice(0, 16).replace('T', ' '))}</small>
       </div>
       <div style="white-space:pre-wrap; font-size:13.5px; margin-bottom:8px;">${escapeHtml(n.content)}</div>
+      ${checklist.length ? `<div class="note-checklist-card"><div class="note-checklist-heading"><strong>☑ Checklista</strong><small>${checklistDone} z ${checklist.length} wykonanych</small></div>${[...checklist.filter((item) => !item.done), ...checklist.filter((item) => item.done)].map((item) => `<label class="note-checklist-card-item ${item.done ? 'is-done' : ''}"><input type="checkbox" class="note-checklist-card-toggle" data-task-id="${escapeHtml(item.id || '')}" ${item.done ? 'checked' : ''}><span>${escapeHtml(item.text)}</span></label>`).join('')}</div>` : ''}
       ${photos.length ? `<div class="note-gallery" aria-label="Zdjęcia w notatce">${photos.map((p, i) => `<button type="button" class="note-gallery-item" data-photo-index="${i}" aria-label="Otwórz zdjęcie ${i + 1}"><img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" loading="lazy"></button>`).join('')}</div>` : ''}
       <div class="row-gap">
         <button type="button" class="btn btn-neutral btn-sm btn-pin-note">${n.pinned ? '📌 Odepnij' : '📌 Przypnij'}</button>
@@ -2471,6 +2607,14 @@ async function loadNotes() {
     div.querySelector('.btn-pin-note').addEventListener('click', async () => {
       await DB.updateNote(n.id, { ...n, pinned: !n.pinned });
       loadNotes();
+    });
+    div.querySelectorAll('.note-checklist-card-toggle').forEach((checkbox) => {
+      checkbox.addEventListener('change', async () => {
+        const updatedChecklist = checklist.map((item) => ({ ...item, done: item.id === checkbox.dataset.taskId ? checkbox.checked : Boolean(item.done) }));
+        const ordered = [...updatedChecklist.filter((item) => !item.done), ...updatedChecklist.filter((item) => item.done)];
+        await DB.updateNote(n.id, { ...n, checklist: ordered });
+        await loadNotes();
+      });
     });
     div.querySelector('.btn-edit-note').addEventListener('click', () => openNoteModal(n));
     div.querySelector('.btn-del-note').addEventListener('click', async () => {
@@ -2567,7 +2711,7 @@ function collectModalDraft(modal) {
   });
   const draft = { modalId: modal.id, savedAt: new Date().toISOString(), fields };
   if (modal.id === 'inv-modal') draft.extras = { imageData: currentInvImageData };
-  if (modal.id === 'note-modal') draft.extras = { photos: noteDraftPhotos.map((photo) => ({ ...photo })) };
+  if (modal.id === 'note-modal') draft.extras = { photos: noteDraftPhotos.map((photo) => ({ ...photo })), checklist: noteDraftChecklist.map((item) => ({ ...item })) };
   if (modal.id === 'entry-modal') draft.extras = { photos: entryDraftPhotos.map((photo) => ({ ...photo })) };
   return draft;
 }
@@ -2627,7 +2771,9 @@ async function restoreOpenFormDraft() {
       }
       if (draft.modalId === 'note-modal') {
         noteDraftPhotos = Array.isArray(draft.extras?.photos) ? draft.extras.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+        noteDraftChecklist = Array.isArray(draft.extras?.checklist) ? draft.extras.checklist.map((item) => ({ ...item })) : [];
         renderNotePhotoPreview();
+        renderNoteChecklistEditor();
       }
       if (draft.modalId === 'entry-modal') {
         entryDraftPhotos = Array.isArray(draft.extras?.photos) ? draft.extras.photos.map(normalizeNotePhoto).filter(Boolean) : [];

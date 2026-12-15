@@ -1381,3 +1381,108 @@ html.dark-theme .note-badge-pin {
 .entry-photo-mini img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .entry-photos-cell { min-width: 70px; text-align: center; }
 .entry-photo-section .note-photo-thumb img { cursor: zoom-in; }
+
+/* Checklisty w notatkach */
+.note-checklist-editor,
+.note-checklist-card {
+  border: 1px solid #d9e2e8;
+  border-radius: 8px;
+  padding: 10px;
+  background: #f8fafb;
+}
+.note-checklist-items,
+.note-checklist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.note-checklist-edit-row,
+.note-checklist-card-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.note-checklist-edit-row input[type="checkbox"],
+.note-checklist-card-item input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+.note-checklist-edit-text {
+  flex: 1;
+  min-width: 0;
+}
+.note-checklist-edit-row.is-done .note-checklist-edit-text,
+.note-checklist-card-item.is-done span {
+  text-decoration: line-through;
+  opacity: .65;
+}
+.note-checklist-add-row {
+  margin-top: 8px;
+}
+.note-checklist-add-row input {
+  flex: 1;
+  min-width: 0;
+}
+.note-checklist-editor > small {
+  display: block;
+  margin-top: 7px;
+  color: #687782;
+}
+.note-checklist-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.note-checklist-heading small {
+  color: #687782;
+}
+.note-checklist-card-item {
+  font-size: 13px;
+  padding: 2px 0;
+}
+.note-card.note-checklist-pending {
+  border-left-color: #e0a12b;
+  background: #fffaf0;
+}
+.note-card.note-checklist-complete {
+  border-left-color: #299b69;
+  background: #f0faf4;
+}
+.note-card.note-checklist-pending.urgent {
+  border-left-color: #e0a12b;
+}
+html.dark-theme .note-checklist-editor,
+html.dark-theme .note-checklist-card {
+  background: #252e36;
+  border-color: #46535e;
+}
+html.dark-theme .note-checklist-editor > small,
+html.dark-theme .note-checklist-heading small {
+  color: #aebbc5;
+}
+html.dark-theme .note-card.note-checklist-pending {
+  background: #393326 !important;
+  border-left-color: #d7a342;
+}
+html.dark-theme .note-card.note-checklist-complete {
+  background: #263a32 !important;
+  border-left-color: #4aa77a;
+}
+
+/* Klikalne linki GEO i TEL w szczegółach wydarzeń kalendarza */
+.visit-popover .visit-action-link {
+  color: #1769aa;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.visit-popover .visit-action-link:hover,
+.visit-popover .visit-action-link:focus-visible {
+  text-decoration-thickness: 2px;
+}
+html.dark-theme .visit-popover .visit-action-link {
+  color: #8fc8ff;
+}

@@ -515,7 +515,8 @@ export const DB = {
       pinned: Boolean(note.pinned),
       content: note.content || '',
       urgent: Boolean(note.urgent),
-      photos: Array.isArray(note.photos) ? note.photos : []
+      photos: Array.isArray(note.photos) ? note.photos : [],
+      checklist: Array.isArray(note.checklist) ? note.checklist.map((item, index) => ({ id: item.id || `note-task-${Date.now()}-${index}`, text: String(item.text || '').trim(), done: Boolean(item.done), order: index })).filter((item) => item.text) : []
     };
     const newId = await withStore('notes', 'readwrite', (store) => {
       const request = store.add(record);
@@ -541,7 +542,8 @@ export const DB = {
       pinned: note.pinned !== undefined ? Boolean(note.pinned) : Boolean(existing.pinned),
       content: note.content || '',
       urgent: Boolean(note.urgent),
-      photos: note.photos !== undefined ? note.photos : (existing.photos || [])
+      photos: note.photos !== undefined ? note.photos : (existing.photos || []),
+      checklist: note.checklist !== undefined ? (Array.isArray(note.checklist) ? note.checklist.map((item, index) => ({ id: item.id || `note-task-${Date.now()}-${index}`, text: String(item.text || '').trim(), done: Boolean(item.done), order: index })).filter((item) => item.text) : []) : (existing.checklist || [])
     };
     const putReq = store.put(updated);
     await new Promise((resolve, reject) => {

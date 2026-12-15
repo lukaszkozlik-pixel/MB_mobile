@@ -783,6 +783,15 @@
 
         <label>Treść:</label>
         <textarea id="note-content" rows="6" placeholder="Wpisz treść notatki..."></textarea>
+        <label>Checklista:</label>
+        <div class="note-checklist-editor">
+          <div id="note-checklist-items" class="note-checklist-items"></div>
+          <div class="row-gap note-checklist-add-row">
+            <input type="text" id="note-checklist-new-task" placeholder="Dodaj zadanie do checklisty..." />
+            <button type="button" class="btn btn-neutral btn-sm" id="btn-add-note-checklist-task">＋ Dodaj</button>
+          </div>
+          <small>Dodaj zadania, a następnie odhaczaj je na liście notatek. Wykonane pozycje przejdą na koniec.</small>
+        </div>
         <label>Zdjęcia:</label>
         <div class="note-photo-controls">
           <input type="file" id="note-photos-input" accept="image/*" multiple />
