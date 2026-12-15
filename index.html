@@ -130,6 +130,7 @@
                     <th class="num" style="width: 95px;">Przychód</th>
                     <th class="num" style="width: 95px;">Koszt</th>
                     <th>Opis</th>
+                    <th style="width: 105px;">Zdjęcia</th>
                     <th style="width: 90px;">Akcje</th>
                   </tr>
                 </thead>
@@ -586,6 +587,13 @@
           <button type="button" class="btn btn-primary btn-sm" id="btn-apply-custom-colors">Zastosuj kolory</button>
         </div>
         <div id="entry-editor" class="rich-editor" contenteditable="true"></div>
+      </div>
+
+      <div class="entry-photo-section">
+        <label for="entry-photos-input">Zdjęcia do wpisu (np. paragon, faktura):</label>
+        <input type="file" id="entry-photos-input" accept="image/*" multiple />
+        <small>Zdjęcia są zapisywane w oryginalnej rozdzielczości, bez kompresji. Możesz wybrać je z galerii lub zrobić aparatem telefonu.</small>
+        <div id="entry-photo-preview" class="note-photo-grid"></div>
       </div>
 
       <div class="row-gap" style="justify-content: flex-end;">

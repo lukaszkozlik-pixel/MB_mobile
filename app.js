@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.2';
+const APP_VERSION = '4.3.3';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -298,11 +298,35 @@ async function loadEntriesTable() {
       <td class="num" style="color:#27ae60;">${rev.toFixed(2)} zł</td>
       <td class="num" style="color:#c0392b;">${cost.toFixed(2)} zł</td>
       <td class="entry-description">${sanitizeRichHtml(row.description_html)}</td>
+      <td class="entry-photos-cell"></td>
       <td class="center">
         <button class="btn btn-neutral btn-sm btn-edit-entry" title="Edytuj">✏️</button>
         <button class="btn btn-danger btn-sm btn-del-entry" title="Usuń">🗑</button>
       </td>
     `;
+
+    const photosCell = tr.querySelector('.entry-photos-cell');
+    const rowPhotos = Array.isArray(row.photos) ? row.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+    if (rowPhotos.length) {
+      const gallery = document.createElement('div');
+      gallery.className = 'entry-photo-mini-grid';
+      rowPhotos.forEach((photo, photoIndex) => {
+        const thumb = document.createElement('button');
+        thumb.type = 'button';
+        thumb.className = 'entry-photo-mini';
+        thumb.title = `Otwórz zdjęcie ${photoIndex + 1} z ${rowPhotos.length}`;
+        const image = document.createElement('img');
+        image.src = photo.dataUrl;
+        image.alt = photo.name || 'Zdjęcie wpisu';
+        thumb.appendChild(image);
+        thumb.addEventListener('click', () => openNoteLightbox(rowPhotos, photoIndex));
+        gallery.appendChild(thumb);
+      });
+      photosCell.appendChild(gallery);
+    } else {
+      photosCell.textContent = '—';
+      photosCell.classList.add('muted');
+    }
 
     tr.querySelector('.btn-edit-entry').addEventListener('click', () => openEntryModal(row));
     bindRowDoubleActivate(tr, () => openEntryModal(row));
@@ -717,6 +741,34 @@ ${shopsHtml}
 // Modal wpisu dziennika
 const entryModal = document.getElementById('entry-modal');
 const entryEditor = document.getElementById('entry-editor');
+let entryDraftPhotos = [];
+
+function renderEntryPhotoPreview() {
+  const host = document.getElementById('entry-photo-preview');
+  host.innerHTML = '';
+  entryDraftPhotos.forEach((rawPhoto, index) => {
+    const photo = normalizeNotePhoto(rawPhoto);
+    if (!photo) return;
+    const item = document.createElement('div');
+    item.className = 'note-photo-thumb';
+    const img = document.createElement('img');
+    img.src = photo.dataUrl;
+    img.alt = photo.name || 'Zdjęcie wpisu';
+    img.title = 'Kliknij, aby powiększyć';
+    img.addEventListener('click', () => openNoteLightbox(entryDraftPhotos, index));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '✕';
+    remove.title = 'Usuń zdjęcie';
+    remove.addEventListener('click', () => {
+      entryDraftPhotos.splice(index, 1);
+      renderEntryPhotoPreview();
+      scheduleFormDraftSave();
+    });
+    item.append(img, remove);
+    host.appendChild(item);
+  });
+}
 
 function openEntryModal(row = null) {
   document.getElementById('entry-modal-title').textContent = row && row.id ? 'Edytuj wpis' : 'Nowy wpis';
@@ -726,6 +778,9 @@ function openEntryModal(row = null) {
   document.getElementById('entry-revenue').value = row ? String(row.revenue ?? 0).replace('.', ',') : '0';
   document.getElementById('entry-cost').value = row ? String(row.cost ?? 0).replace('.', ',') : '0';
   entryEditor.innerHTML = row ? sanitizeRichHtml(row.description_html) : '';
+  entryDraftPhotos = row && Array.isArray(row.photos) ? row.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+  document.getElementById('entry-photos-input').value = '';
+  renderEntryPhotoPreview();
   savedEditorRange = null;
   entryModal.classList.add('open');
   document.getElementById('entry-address').focus();
@@ -817,6 +872,23 @@ document.getElementById('btn-apply-custom-colors').addEventListener('click', () 
 document.getElementById('btn-add-entry').addEventListener('click', () => openEntryModal(null));
 document.getElementById('btn-cancel-entry').addEventListener('click', () => entryModal.classList.remove('open'));
 
+document.getElementById('entry-photos-input').addEventListener('change', async (event) => {
+  const files = Array.from(event.target.files || []);
+  for (const file of files) {
+    if (!file.type.startsWith('image/')) continue;
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('Nie udało się odczytać zdjęcia.'));
+      reader.readAsDataURL(file);
+    });
+    entryDraftPhotos.push({ dataUrl, name: file.name, type: file.type, size: file.size });
+  }
+  event.target.value = '';
+  renderEntryPhotoPreview();
+  scheduleFormDraftSave();
+});
+
 function validateHighlightedAmounts() {
   // Edytor może zapisać ten sam kolor jako HEX, RGB albo nazwę CSS.
   const normalizeColor = (value) => {
@@ -905,7 +977,8 @@ document.getElementById('btn-save-entry').addEventListener('click', async () => 
     address: document.getElementById('entry-address').value.trim(),
     revenue,
     cost,
-    description_html: sanitizeRichHtml(entryEditor.innerHTML)
+    description_html: sanitizeRichHtml(entryEditor.innerHTML),
+    photos: entryDraftPhotos.map((photo) => ({ ...photo }))
   };
 
   if (id) {
@@ -2495,6 +2568,7 @@ function collectModalDraft(modal) {
   const draft = { modalId: modal.id, savedAt: new Date().toISOString(), fields };
   if (modal.id === 'inv-modal') draft.extras = { imageData: currentInvImageData };
   if (modal.id === 'note-modal') draft.extras = { photos: noteDraftPhotos.map((photo) => ({ ...photo })) };
+  if (modal.id === 'entry-modal') draft.extras = { photos: entryDraftPhotos.map((photo) => ({ ...photo })) };
   return draft;
 }
 
@@ -2554,6 +2628,11 @@ async function restoreOpenFormDraft() {
       if (draft.modalId === 'note-modal') {
         noteDraftPhotos = Array.isArray(draft.extras?.photos) ? draft.extras.photos.map(normalizeNotePhoto).filter(Boolean) : [];
         renderNotePhotoPreview();
+      }
+      if (draft.modalId === 'entry-modal') {
+        entryDraftPhotos = Array.isArray(draft.extras?.photos) ? draft.extras.photos.map(normalizeNotePhoto).filter(Boolean) : [];
+        document.getElementById('entry-photos-input').value = '';
+        renderEntryPhotoPreview();
       }
       if (draft.modalId === 'wycena-item-modal') recalcWycenaItemModal();
       modal.classList.add('open');

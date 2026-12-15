@@ -197,6 +197,7 @@ export const DB = {
       revenue: Number(entry.revenue) || 0,
       cost: Number(entry.cost) || 0,
       description_html: entry.description_html || '',
+      photos: Array.isArray(entry.photos) ? entry.photos : [],
       category
     };
     return withStore('transactions', 'readwrite', (store) => store.add(record));
@@ -217,6 +218,7 @@ export const DB = {
       revenue: Number(entry.revenue) || 0,
       cost: Number(entry.cost) || 0,
       description_html: entry.description_html || '',
+      photos: Array.isArray(entry.photos) ? entry.photos : (Array.isArray(existing.photos) ? existing.photos : []),
       category
     };
     const putReq = store.put(updated);
