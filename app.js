@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.1';
+const APP_VERSION = '4.3.2';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -158,6 +158,7 @@ let selectedWycenaRowId = null;
 let activeWycenaArchiveId = null;
 let syncthingDirHandle = null;
 let sessionPassword = null;
+let pendingPasswordAction = null;
 
 // =======================================================
 // NAWIGACJA MENU BOCZNEGO
@@ -2797,19 +2798,52 @@ document.getElementById('btn-confirm-logout').addEventListener('click', () => {
     return;
   }
   document.getElementById('logout-confirm-modal').classList.remove('open');
-  document.getElementById('logout-password-input').value = '';
-  document.getElementById('logout-password-modal').classList.add('open');
-  document.getElementById('logout-password-input').focus();
+  openBackupPasswordPrompt('logout');
 });
 document.getElementById('btn-cancel-logout-password').addEventListener('click', () => {
+  pendingPasswordAction = null;
   document.getElementById('logout-password-modal').classList.remove('open');
 });
+function openBackupPasswordPrompt(action) {
+  pendingPasswordAction = action;
+  const title = document.getElementById('logout-password-title');
+  const description = document.getElementById('logout-password-description');
+  const submit = document.getElementById('btn-submit-logout-password');
+  title.textContent = action === 'logout' ? 'Hasło do kopii przed wylogowaniem' : 'Hasło do kopii zapasowej';
+  description.textContent = action === 'logout'
+    ? 'Wpisz hasło do zaszyfrowania bazy i powtórz je, aby wykluczyć literówkę. Dane lokalne zostaną wyczyszczone dopiero po poprawnym zapisaniu kopii.'
+    : 'Wpisz hasło do zaszyfrowania kopii i powtórz je, aby wykluczyć literówkę. Hasło będzie używane do kolejnych kopii w tej sesji.';
+  submit.textContent = action === 'logout' ? 'Zapisz i wyloguj' : 'Zapisz hasło';
+  document.getElementById('logout-password-input').value = '';
+  document.getElementById('logout-password-confirm').value = '';
+  document.getElementById('logout-password-modal').classList.add('open');
+  document.getElementById('logout-password-input').focus();
+}
+
 document.getElementById('btn-submit-logout-password').addEventListener('click', () => {
   const pass = document.getElementById('logout-password-input').value;
+  const confirmPass = document.getElementById('logout-password-confirm').value;
   if (!pass) { alert('Wpisz hasło do zaszyfrowania bazy.'); return; }
-  performLogoutAndSave(pass);
+  if (pass !== confirmPass) {
+    alert('Wpisane hasła różnią się. Sprawdź je i wpisz ponownie.');
+    document.getElementById('logout-password-confirm').focus();
+    return;
+  }
+
+  const action = pendingPasswordAction;
+  pendingPasswordAction = null;
+  sessionPassword = pass;
+  const backupPassEl = document.getElementById('backup-password');
+  if (backupPassEl) backupPassEl.value = pass;
+  document.getElementById('logout-password-modal').classList.remove('open');
+
+  if (action === 'logout') performLogoutAndSave(pass);
+  else if (action === 'export') exportEncryptedBackup(pass);
 });
 document.getElementById('logout-password-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') document.getElementById('logout-password-confirm').focus();
+});
+document.getElementById('logout-password-confirm').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') document.getElementById('btn-submit-logout-password').click();
 });
 
@@ -2828,12 +2862,7 @@ document.getElementById('btn-connect-syncthing').addEventListener('click', async
   }
 });
 
-document.getElementById('btn-export-encrypted').addEventListener('click', async () => {
-  const pass = document.getElementById('backup-password').value || sessionPassword;
-  if (!pass) {
-    alert('Wpisz hasło do zaszyfrowania kopii zapasowej.');
-    return;
-  }
+async function exportEncryptedBackup(pass) {
   try {
     const snapshot = await DB.exportFullSnapshot();
     const encryptedText = await encryptBackupObject(snapshot, pass);
@@ -2862,6 +2891,15 @@ document.getElementById('btn-export-encrypted').addEventListener('click', async 
   } catch (err) {
     alert('Błąd szyfrowania: ' + err.message);
   }
+}
+
+document.getElementById('btn-export-encrypted').addEventListener('click', async () => {
+  const pass = document.getElementById('backup-password').value || sessionPassword;
+  if (!pass) {
+    openBackupPasswordPrompt('export');
+    return;
+  }
+  await exportEncryptedBackup(pass);
 });
 
 // === IMPORT JAWNEGO JSON-A Z KONWERTERA DESKTOP ===

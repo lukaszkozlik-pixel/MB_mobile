@@ -823,8 +823,9 @@
   <div class="modal-backdrop" id="logout-password-modal" role="dialog" aria-modal="true" aria-labelledby="logout-password-title">
     <div class="modal-card logout-dialog">
       <h3 id="logout-password-title">Hasło do kopii zapasowej</h3>
-      <p>Podaj hasło, którym zostanie zaszyfrowana baza.</p>
-      <input type="password" id="logout-password-input" autocomplete="current-password" placeholder="Wpisz hasło…" />
+      <p id="logout-password-description">Wpisz hasło do zaszyfrowania bazy i powtórz je, aby wykluczyć literówkę.</p>
+      <input type="password" id="logout-password-input" autocomplete="new-password" placeholder="Wpisz hasło…" />
+      <input type="password" id="logout-password-confirm" autocomplete="new-password" placeholder="Powtórz hasło…" />
       <div class="row-gap logout-dialog-actions">
         <button type="button" class="btn btn-neutral" id="btn-cancel-logout-password">Anuluj</button>
         <button type="button" class="btn btn-success" id="btn-submit-logout-password">Kontynuuj</button>
