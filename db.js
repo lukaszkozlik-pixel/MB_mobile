@@ -774,19 +774,15 @@ export const DB = {
   },
 
   // === PEŁNY EKSPORT / IMPORT Z REWIZJAMI I CZYSZCZENIEM SESJI ===
-  async exportFullSnapshot() {
+  async exportFullSnapshot({ onProgress } = {}) {
     const db = await openDB();
-    const readAll = (storeName) => reqToPromise(db.transaction(storeName, 'readonly').objectStore(storeName).getAll());
-    const [transactions, inventory, settings, visits, notes, valuation_items, valuation_archive, day_checklists] = await Promise.all([
-      readAll('transactions'),
-      readAll('inventory'),
-      readAll('settings'),
-      readAll('visits'),
-      readAll('notes'),
-      readAll('valuation_items'),
-      readAll('valuation_archive'),
-      readAll('day_checklists')
-    ]);
+    const names = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
+    const rows = {};
+    for (let i = 0; i < names.length; i++) {
+      rows[names[i]] = await reqToPromise(db.transaction(names[i], 'readonly').objectStore(names[i]).getAll());
+      if (typeof onProgress === 'function') onProgress(8 + Math.round(((i + 1) / names.length) * 52), `Odczytywanie tabeli: ${names[i]}…`);
+    }
+    const { transactions, inventory, settings, visits, notes, valuation_items, valuation_archive, day_checklists } = rows;
 
     const cleanSettings = settings.filter(
       (s) => !['syncthing_dir_handle', 'local_revision'].includes(s.key)
@@ -813,7 +809,7 @@ export const DB = {
     };
   },
 
-  async restoreFullSnapshot(snapshot, { force = false } = {}) {
+  async restoreFullSnapshot(snapshot, { force = false, onProgress } = {}) {
     const requiredStores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive'];
     if (!snapshot || typeof snapshot !== 'object' || requiredStores.some((name) => !Array.isArray(snapshot[name]))) {
       throw new Error('Plik bazy jest niekompletny lub zawiera nieprawidłowe tabele. Nie zmieniono lokalnych danych.');
@@ -836,17 +832,23 @@ export const DB = {
     const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
     const tx = db.transaction(stores, 'readwrite');
 
+    const totalRows = stores.reduce((sum, name) => sum + ((snapshot[name] || []).length), 0);
+    let restoredRows = 0;
     for (const sName of stores) {
       const store = tx.objectStore(sName);
       store.clear();
       const rows = snapshot[sName] || [];
       if (Array.isArray(rows)) {
         for (const row of rows) {
-          if (sName === 'settings' && ['syncthing_dir_handle', 'local_revision'].includes(row.key)) continue;
-          store.put(row);
+          if (!(sName === 'settings' && ['syncthing_dir_handle', 'local_revision'].includes(row.key))) store.put(row);
+          restoredRows++;
+          if (typeof onProgress === 'function' && (restoredRows % 25 === 0 || restoredRows === totalRows)) {
+            onProgress(25 + Math.round((restoredRows / Math.max(1, totalRows)) * 43), `Zapisywanie danych: ${restoredRows} z ${totalRows}…`);
+          }
         }
       }
     }
+    if (typeof onProgress === 'function') onProgress(68, 'Kończenie zapisu bazy…');
 
     const settingsStore = tx.objectStore('settings');
     if (dirHandle) {

@@ -1,7 +1,33 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.12';
+const APP_VERSION = '4.3.13';
+
+function showDatabaseProgress(title, message = 'Przygotowywanie…', percent = 2) {
+  const overlay = document.getElementById('database-progress-overlay');
+  if (!overlay) return;
+  document.getElementById('database-progress-title').textContent = title;
+  updateDatabaseProgress(percent, message);
+  overlay.classList.add('is-visible');
+  overlay.setAttribute('aria-hidden', 'false');
+}
+function updateDatabaseProgress(percent, message) {
+  const bar = document.getElementById('database-progress-bar');
+  const label = document.getElementById('database-progress-message');
+  const number = document.getElementById('database-progress-percent');
+  if (bar) bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  if (label) label.textContent = message || 'Przetwarzanie…';
+  if (number) number.textContent = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
+}
+function hideDatabaseProgress() {
+  const overlay = document.getElementById('database-progress-overlay');
+  if (!overlay) return;
+  overlay.classList.remove('is-visible');
+  overlay.setAttribute('aria-hidden', 'true');
+}
+const databaseProgressCallback = (percent, message) => updateDatabaseProgress(percent, message);
+const nextPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -213,11 +239,20 @@ async function refreshDashboard() {
   if (!tasks.length) taskBox.innerHTML = '<p class="dashboard-empty">Brak zadań na dziś. Możesz utworzyć listę w kalendarzu.</p>';
   else taskBox.innerHTML = tasks.map((item, index) => `<label class="dashboard-task ${item.done ? 'is-done' : ''}"><input type="checkbox" data-dashboard-task="${index}" ${item.done ? 'checked' : ''}><span>${escapeHtml(item.text)}</span></label>`).join('');
 
-  const upcoming = visits.filter(v => (v.date || '') >= date).sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||''))).slice(0,5);
+  const now = new Date();
+  const todayTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const upcoming = visits.filter(v => {
+    const visitDate = v.date || '';
+    if (visitDate < date) return false;
+    if (visitDate > date || v.all_day) return true;
+    // Dzisiejsza wizyta godzinowa jest nadchodząca tylko wtedy, gdy jej godzina jeszcze nie minęła.
+    const visitTime = String(v.time || '').trim();
+    return !visitTime || visitTime > todayTime;
+  }).sort((a,b) => ((a.date||'')+(a.all_day ? '00:00' : (a.time||'00:00'))).localeCompare((b.date||'')+(b.all_day ? '00:00' : (b.time||'00:00')))).slice(0,5);
   const visitBox = document.getElementById('dashboard-visits');
   visitBox.innerHTML = upcoming.length ? upcoming.map(v => {
     const isPrivate = v.type === 'prywatny';
-    return `<button type="button" class="dashboard-row dashboard-visit-row ${isPrivate ? 'dashboard-visit-private' : 'dashboard-visit-business'}" data-dashboard-visit="${v.id}" data-dashboard-date="${escapeHtml(v.date || date)}"><span class="dashboard-date-chip">${v.date === date ? 'Dziś' : new Date(`${v.date}T12:00:00`).toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit'})}</span><span class="dashboard-row-main"><strong>${escapeHtml(v.address || v.description || 'Wizyta bez adresu')}</strong><small>${escapeHtml(v.time || 'Cały dzień')}</small><span class="dashboard-visit-type ${isPrivate ? 'is-private' : 'is-business'}">${isPrivate ? 'Prywatna' : 'Służbowa'}</span></span><span class="dashboard-arrow">›</span></button>`;
+    return `<button type="button" class="dashboard-row dashboard-visit-row ${isPrivate ? 'dashboard-visit-private' : 'dashboard-visit-business'}" data-dashboard-visit="${v.id}" data-dashboard-date="${escapeHtml(v.date || date)}"><span class="dashboard-date-chip">${v.date === date ? 'Dziś' : new Date(`${v.date}T12:00:00`).toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit'})}</span><span class="dashboard-row-main"><strong>${escapeHtml(v.address || v.description || 'Wizyta bez adresu')}</strong><small>${escapeHtml(v.all_day ? 'Cały dzień' : (v.time || 'Godzina nieustalona'))}</small><span class="dashboard-visit-type ${isPrivate ? 'is-private' : 'is-business'}">${isPrivate ? 'Prywatna' : 'Służbowa'}</span></span><span class="dashboard-arrow">›</span></button>`;
   }).join('') : '<p class="dashboard-empty">Brak zaplanowanych wizyt.</p>';
 
   const important = notes.filter(n => n.urgent || n.pinned).sort((a,b) => (Number(Boolean(b.urgent))*2+Number(Boolean(b.pinned))) - (Number(Boolean(a.urgent))*2+Number(Boolean(a.pinned)))).slice(0,5);
@@ -2925,6 +2960,10 @@ DRAFTABLE_MODAL_IDS.forEach((id) => {
 });
 
 async function finalizeSessionLogin(password) {
+  if (!document.getElementById('database-progress-overlay')?.classList.contains('is-visible')) {
+    showDatabaseProgress('Wczytywanie danych aplikacji', 'Ładowanie ustawień…', 70);
+    await nextPaint();
+  }
   markActiveSession();
   sessionPassword = password || null;
   document.getElementById('auth-password').value = '';
@@ -2935,10 +2974,13 @@ async function finalizeSessionLogin(password) {
   if (backupPassEl) backupPassEl.value = password || '';
 
   await loadSettingsUI();
+  updateDatabaseProgress(78, 'Wczytywanie dziennika i kalendarza…');
   await refreshDziennik();
   await refreshWizyty();
+  updateDatabaseProgress(92, 'Przygotowywanie pulpitu…');
   await refreshDashboard();
   await restoreOpenFormDraft();
+  updateDatabaseProgress(100, 'Aplikacja jest gotowa.');
 }
 
 document.getElementById('btn-auth-resume').addEventListener('click', async () => {
@@ -2946,11 +2988,16 @@ document.getElementById('btn-auth-resume').addEventListener('click', async () =>
     document.getElementById('auth-resume-panel').style.display = 'none';
     return;
   }
+  showDatabaseProgress('Wczytywanie lokalnej bazy', 'Otwieranie danych…', 8);
+  await nextPaint();
   try {
     markActiveSession();
     await finalizeSessionLogin(null);
+    updateDatabaseProgress(100, 'Baza została wczytana.');
   } catch (err) {
     alert('Nie udało się wznowić lokalnej sesji: ' + err.message);
+  } finally {
+    hideDatabaseProgress();
   }
 });
 
@@ -2965,6 +3012,8 @@ document.getElementById('btn-auth-unlock').addEventListener('click', async () =>
   const origLabel = unlockBtn.textContent;
   unlockBtn.disabled = true;
   unlockBtn.textContent = 'Odszyfrowuję…';
+  showDatabaseProgress('Otwieranie bazy danych', 'Odczytywanie pliku…', 3);
+  await nextPaint();
 
   try {
     let fileText = null;
@@ -2990,13 +3039,15 @@ document.getElementById('btn-auth-unlock').addEventListener('click', async () =>
       return;
     }
 
+    updateDatabaseProgress(15, 'Odszyfrowywanie bazy…');
     const snapshot = await decryptBackupFileText(fileText, pass);
+    updateDatabaseProgress(25, 'Wczytywanie danych do pamięci lokalnej…');
     try {
-      await DB.restoreFullSnapshot(snapshot, { force: false });
+      await DB.restoreFullSnapshot(snapshot, { force: false, onProgress: databaseProgressCallback });
     } catch (revErr) {
       if (revErr.code === 'OLDER_REVISION') {
         if (!confirm(`${revErr.message}\n\nCzy mimo to nadpisać lokalne dane starszym plikiem?`)) return;
-        await DB.restoreFullSnapshot(snapshot, { force: true });
+        await DB.restoreFullSnapshot(snapshot, { force: true, onProgress: databaseProgressCallback });
       } else {
         throw revErr;
       }
@@ -3006,6 +3057,7 @@ document.getElementById('btn-auth-unlock').addEventListener('click', async () =>
   } catch (err) {
     alert('Nie udało się otworzyć bazy: ' + err.message);
   } finally {
+    hideDatabaseProgress();
     unlockBtn.disabled = false;
     unlockBtn.textContent = origLabel;
   }
@@ -3018,13 +3070,23 @@ document.getElementById('btn-auth-new-db').addEventListener('click', async () =>
     return;
   }
   if (!confirm('Utworzyć nową, pustą bazę danych w tej sesji?')) return;
-  await DB.clearWorkingData();
-  await finalizeSessionLogin(pass);
+  showDatabaseProgress('Tworzenie nowej bazy danych', 'Przygotowywanie lokalnej bazy…', 10);
+  await nextPaint();
+  try {
+    await DB.clearWorkingData();
+    await finalizeSessionLogin(pass);
+  } finally {
+    hideDatabaseProgress();
+  }
 });
 
 async function writeEncryptedDatabaseToDisk(password, customFilename = null) {
-  const snapshot = await DB.exportFullSnapshot();
+  showDatabaseProgress('Zapisywanie bazy danych', 'Przygotowywanie danych…', 3);
+  await nextPaint();
+  const snapshot = await DB.exportFullSnapshot({ onProgress: databaseProgressCallback });
+  updateDatabaseProgress(65, 'Szyfrowanie danych…');
   const encryptedText = await encryptBackupObject(snapshot, password);
+  updateDatabaseProgress(88, 'Zapisywanie zaszyfrowanego pliku…');
   const targetFileName = customFilename || document.getElementById('auth-db-filename').value.trim() || SYNC_DB_FILENAME;
 
   if (syncthingDirHandle) {
@@ -3055,6 +3117,7 @@ async function writeEncryptedDatabaseToDisk(password, customFilename = null) {
       await w.close();
 
       await DB.commitRevision(snapshot.revision);
+      updateDatabaseProgress(100, 'Baza została zapisana.');
       return 'folder';
     }
   }
@@ -3068,6 +3131,7 @@ async function writeEncryptedDatabaseToDisk(password, customFilename = null) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
   await DB.commitRevision(snapshot.revision);
+  updateDatabaseProgress(100, 'Baza została przygotowana do pobrania.');
   return 'download';
 }
 
@@ -3109,6 +3173,7 @@ async function performLogoutAndSave(pass) {
   } catch (err) {
     alert('Błąd podczas zapisu i wylogowania: ' + err.message);
   } finally {
+    hideDatabaseProgress();
     confirmButton.disabled = false;
     confirmButton.textContent = 'Tak, zapisz i wyloguj';
   }
@@ -3195,9 +3260,13 @@ async function exportEncryptedBackup(pass) {
   const origLabel = exportBtn.textContent;
   exportBtn.disabled = true;
   exportBtn.textContent = 'Szyfruję…';
+  showDatabaseProgress('Tworzenie kopii zapasowej', 'Odczytywanie danych…', 3);
+  await nextPaint();
   try {
-    const snapshot = await DB.exportFullSnapshot();
+    const snapshot = await DB.exportFullSnapshot({ onProgress: databaseProgressCallback });
+    updateDatabaseProgress(65, 'Szyfrowanie kopii…');
     const encryptedText = await encryptBackupObject(snapshot, pass);
+    updateDatabaseProgress(88, 'Zapisywanie pliku kopii…');
     const filename = `moje_biuro_backup_${todayISO()}.enc.json`;
 
     if (syncthingDirHandle) {
@@ -3220,9 +3289,11 @@ async function exportEncryptedBackup(pass) {
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
     await DB.commitRevision(snapshot.revision);
+    updateDatabaseProgress(100, 'Kopia zapasowa gotowa.');
   } catch (err) {
     alert('Błąd szyfrowania: ' + err.message);
   } finally {
+    hideDatabaseProgress();
     exportBtn.disabled = false;
     exportBtn.textContent = origLabel;
   }
@@ -3300,16 +3371,20 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
   const origLabel = importBtn.textContent;
   importBtn.disabled = true;
   importBtn.textContent = 'Odszyfrowuję…';
+  showDatabaseProgress('Przywracanie bazy danych', 'Odczytywanie pliku kopii…', 3);
+  await nextPaint();
 
   try {
     const text = await fileInput.files[0].text();
+    updateDatabaseProgress(12, 'Odszyfrowywanie kopii…');
     const snapshot = await decryptBackupFileText(text, pass);
+    updateDatabaseProgress(22, 'Przygotowywanie lokalnej bazy…');
     try {
-      await DB.restoreFullSnapshot(snapshot, { force: false });
+      await DB.restoreFullSnapshot(snapshot, { force: false, onProgress: databaseProgressCallback });
     } catch (revErr) {
       if (revErr.code === 'OLDER_REVISION') {
         if (!confirm(`${revErr.message}\n\nCzy mimo to nadpisać lokalne dane starszym plikiem?`)) return;
-        await DB.restoreFullSnapshot(snapshot, { force: true });
+        await DB.restoreFullSnapshot(snapshot, { force: true, onProgress: databaseProgressCallback });
       } else {
         throw revErr;
       }
@@ -3322,10 +3397,12 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
     await loadRemanent();
     await loadWyceny();
     await loadNotes();
+    updateDatabaseProgress(100, 'Baza została przywrócona.');
     alert('Kopia zapasowa została pomyślnie odszyfrowana i wczytana!');
   } catch (err) {
     alert(err.message);
   } finally {
+    hideDatabaseProgress();
     importBtn.disabled = false;
     importBtn.textContent = origLabel;
   }
