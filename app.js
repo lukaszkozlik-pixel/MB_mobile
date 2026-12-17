@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.8';
+const APP_VERSION = '4.3.11';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -173,12 +173,14 @@ let pendingPasswordAction = null;
 // NAWIGACJA MENU BOCZNEGO
 // =======================================================
 function switchView(target) {
+  document.body.classList.toggle('dashboard-active', target === 'pulpit');
   document.querySelectorAll('.menu-btn[data-view]').forEach((b) => {
     b.classList.toggle('active', b.dataset.view === target);
   });
   document.querySelectorAll('.view-section').forEach((sec) => {
     sec.classList.toggle('active', sec.id === `view-${target}`);
   });
+  if (target === 'pulpit') refreshDashboard();
   if (target === 'dziennik') refreshDziennik();
   if (target === 'finanse') refreshFinanse();
   if (target === 'wizyty') refreshWizyty();
@@ -190,6 +192,64 @@ function switchView(target) {
 
 document.querySelectorAll('.menu-btn[data-view]').forEach((btn) => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
+});
+
+// =======================================================
+// PULPIT - CODZIENNE CENTRUM PRACY
+// =======================================================
+const dashboardMoney = (value) => `${(Number(value) || 0).toLocaleString('pl-PL', {minimumFractionDigits: 2, maximumFractionDigits: 2})} zł`;
+async function refreshDashboard() {
+  const date = todayISO();
+  const dateObj = new Date(`${date}T12:00:00`);
+  const dateLabel = dateObj.toLocaleDateString('pl-PL', {weekday:'long', day:'numeric', month:'long', year:'numeric'});
+  document.getElementById('dashboard-date').textContent = dateLabel.charAt(0).toUpperCase() + dateLabel.slice(1);
+  const [checklist, visits, notes, totals] = await Promise.all([
+    DB.getDayChecklist(date), DB.getAllVisits(), DB.getAllNotes(), getFinanceMonth(date.slice(0,7))
+  ]);
+  const tasks = Array.isArray(checklist?.items) ? checklist.items : [];
+  const done = tasks.filter(x => x.done).length;
+  document.getElementById('dashboard-task-count').textContent = `${done}/${tasks.length} wykonane`;
+  const taskBox = document.getElementById('dashboard-tasks');
+  if (!tasks.length) taskBox.innerHTML = '<p class="dashboard-empty">Brak zadań na dziś. Możesz utworzyć listę w kalendarzu.</p>';
+  else taskBox.innerHTML = tasks.map((item, index) => `<label class="dashboard-task ${item.done ? 'is-done' : ''}"><input type="checkbox" data-dashboard-task="${index}" ${item.done ? 'checked' : ''}><span>${escapeHtml(item.text)}</span></label>`).join('');
+
+  const upcoming = visits.filter(v => (v.date || '') >= date).sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||''))).slice(0,5);
+  const visitBox = document.getElementById('dashboard-visits');
+  visitBox.innerHTML = upcoming.length ? upcoming.map(v => `<button type="button" class="dashboard-row dashboard-visit-row" data-dashboard-visit="${v.id}" data-dashboard-date="${escapeHtml(v.date || date)}"><span class="dashboard-date-chip">${v.date === date ? 'Dziś' : new Date(`${v.date}T12:00:00`).toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit'})}</span><span class="dashboard-row-main"><strong>${escapeHtml(v.address || v.description || 'Wizyta bez adresu')}</strong><small>${escapeHtml(v.time || 'Cały dzień')} · ${escapeHtml(v.type === 'prywatny' ? 'Prywatna' : 'Służbowa')}</small></span><span class="dashboard-arrow">›</span></button>`).join('') : '<p class="dashboard-empty">Brak zaplanowanych wizyt.</p>';
+
+  const important = notes.filter(n => n.urgent || n.pinned).sort((a,b) => (Number(Boolean(b.urgent))*2+Number(Boolean(b.pinned))) - (Number(Boolean(a.urgent))*2+Number(Boolean(a.pinned)))).slice(0,5);
+  const noteBox = document.getElementById('dashboard-notes');
+  noteBox.innerHTML = important.length ? important.map(n => `<button type="button" class="dashboard-row" data-dashboard-note="${n.id}"><span class="dashboard-note-icon">${n.urgent ? '🔥' : '📌'}</span><span class="dashboard-row-main"><strong>${escapeHtml(n.title || 'Bez tytułu')}</strong><small>${escapeHtml((n.content || '').replace(/<[^>]*>/g,' ').slice(0,85))}</small></span><span class="dashboard-arrow">›</span></button>`).join('') : '<p class="dashboard-empty">Nie masz przypiętych ani pilnych notatek.</p>';
+
+  const coloredProfit = (Number(totals.revenue) || 0) - (Number(totals.cost) || 0);
+  const overallProfit = (Number(totals.journalRevenue) || 0) - (Number(totals.journalCost) || 0);
+  document.getElementById('dashboard-finances').innerHTML = `<div class="dashboard-finance-profit"><span>Zysk</span><strong class="${coloredProfit >= 0 ? 'dashboard-positive' : 'dashboard-negative'}">${dashboardMoney(coloredProfit)}</strong></div><div class="dashboard-finance-profit"><span>Zysk całościowy</span><strong class="${overallProfit >= 0 ? 'dashboard-positive' : 'dashboard-negative'}">${dashboardMoney(overallProfit)}</strong></div>`;
+}
+
+document.getElementById('dashboard-refresh').addEventListener('click', refreshDashboard);
+document.getElementById('dashboard-add-task').addEventListener('click', () => openDayChecklist(todayISO()));
+document.getElementById('floating-dashboard-home').addEventListener('click', () => switchView('pulpit'));
+
+document.getElementById('dashboard-add-entry').addEventListener('click', () => document.getElementById('btn-add-entry')?.click());
+document.getElementById('dashboard-add-visit').addEventListener('click', () => document.getElementById('btn-add-visit')?.click());
+document.getElementById('dashboard-add-note').addEventListener('click', () => document.getElementById('btn-add-note')?.click());
+document.getElementById('dashboard-open-visits').addEventListener('click', () => switchView('wizyty'));
+document.getElementById('dashboard-open-notes').addEventListener('click', () => switchView('notatki'));
+document.getElementById('dashboard-open-finances').addEventListener('click', () => switchView('finanse'));
+document.getElementById('dashboard-open-checklist').addEventListener('click', () => { switchView('wizyty'); openDayChecklist(todayISO()); });
+document.getElementById('dashboard-tasks').addEventListener('change', async (event) => {
+  const input = event.target.closest('[data-dashboard-task]'); if (!input) return;
+  const date = todayISO(); const list = await DB.getDayChecklist(date); if (!list || !Array.isArray(list.items)) return;
+  const index = Number(input.dataset.dashboardTask); if (!list.items[index]) return;
+  list.items[index].done = input.checked; await DB.saveDayChecklist(date, list.items); await refreshDashboard();
+});
+document.getElementById('dashboard-visits').addEventListener('click', (event) => {
+  const row = event.target.closest('[data-dashboard-visit]'); if (!row) return;
+  const date = row.dataset.dashboardDate; visitSelectedDate = date; const [y,m] = date.split('-').map(Number); visitYear=y; visitMonth=m-1; expandedVisitId = Number(row.dataset.dashboardVisit); highlightedVisitId = expandedVisitId; switchView('wizyty');
+});
+document.getElementById('dashboard-notes').addEventListener('click', async (event) => {
+  const row = event.target.closest('[data-dashboard-note]'); if (!row) return;
+  const note = (await DB.getAllNotes()).find(n => Number(n.id) === Number(row.dataset.dashboardNote)); if (note) openNotePreview(note);
 });
 
 // =======================================================
@@ -1558,6 +1618,7 @@ document.getElementById('btn-day-checklist-save').addEventListener('click', asyn
   await DB.saveDayChecklist(activeChecklistDate, cleaned);
   closeDayChecklist();
   await refreshWizyty();
+  await refreshDashboard();
 });
 document.getElementById('btn-day-checklist-delete').addEventListener('click', async () => {
   if (!activeChecklistDate || !confirm('Usunąć całą listę zadań dla tego dnia?')) return;
@@ -2316,6 +2377,9 @@ function renderNoteChecklistEditor() {
 }
 
 function openNoteModal(note = null) {
+  noteModal.classList.remove('readonly-preview');
+  document.getElementById('btn-save-note').style.display = '';
+  document.getElementById('btn-cancel-note').textContent = 'Anuluj';
   document.getElementById('note-modal-title').textContent = note && note.id ? 'Edytuj notatkę' : 'Nowa notatka';
   document.getElementById('note-id').value = note && note.id ? note.id : '';
   document.getElementById('note-title').value = note ? (note.title || '') : '';
@@ -2330,6 +2394,17 @@ function openNoteModal(note = null) {
   renderNotePhotoPreview();
   renderNoteChecklistEditor();
   noteModal.classList.add('open');
+}
+
+function openNotePreview(note) {
+  openNoteModal(note);
+  noteModal.classList.add('readonly-preview');
+  document.getElementById('note-modal-title').textContent = 'Podgląd notatki';
+  document.getElementById('btn-save-note').style.display = 'none';
+  document.getElementById('btn-cancel-note').textContent = 'Zamknij';
+  ['note-title', 'note-category', 'note-pinned', 'note-urgent'].forEach(id => { document.getElementById(id).disabled = true; });
+  document.getElementById('note-content').readOnly = true;
+  document.querySelectorAll('#note-checklist-items input').forEach(input => { input.disabled = true; });
 }
 
 document.getElementById('btn-add-note').addEventListener('click', () => openNoteModal(null));
@@ -2859,6 +2934,7 @@ async function finalizeSessionLogin(password) {
   await loadSettingsUI();
   await refreshDziennik();
   await refreshWizyty();
+  await refreshDashboard();
   await restoreOpenFormDraft();
 }
 

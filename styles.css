@@ -1484,3 +1484,88 @@ html.dark-theme .note-card.note-checklist-complete {
 html.dark-theme .visit-popover .visit-action-link {
   color: #8fc8ff;
 }
+
+/* PULPIT - CODZIENNE CENTRUM PRACY */
+.dashboard-wrap { max-width: 1180px; margin: 0 auto; padding-bottom: 18px; }
+.dashboard-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin: 4px 0 18px; }
+.dashboard-heading h1 { font-size:26px; margin:0 0 3px; color:#263746; }
+.dashboard-muted { color:#7b8791; font-size:13px; }
+.dashboard-quick-actions { display:flex; flex-wrap:wrap; gap:9px; margin-bottom:16px; }
+.dashboard-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+.dashboard-card { min-width:0; background:#fff; border:1px solid #dfe4e8; border-radius:11px; padding:15px; box-shadow:0 1px 3px rgba(0,0,0,.035); }
+.dashboard-card-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+.dashboard-card-heading h2 { font-size:16px; color:#34495e; margin:0; }
+.dashboard-count { font-size:12px; font-weight:700; color:#16866f; background:#e6f5f1; padding:4px 8px; border-radius:20px; white-space:nowrap; }
+.dashboard-list { display:flex; flex-direction:column; gap:3px; }
+.dashboard-empty { color:#87929b; font-size:13px; padding:10px 2px; line-height:1.5; }
+.dashboard-task { display:flex; align-items:flex-start; gap:10px; padding:9px 5px; border-bottom:1px solid #edf0f2; font-size:14px; cursor:pointer; }
+.dashboard-task:last-child { border-bottom:0; }
+.dashboard-task input { width:17px; height:17px; margin-top:1px; accent-color:#159b80; flex-shrink:0; }
+.dashboard-task.is-done span { color:#87929b; text-decoration:line-through; }
+.dashboard-text-link { border:0; background:transparent; color:#168a76; font-size:12px; font-weight:700; cursor:pointer; padding:5px 0; white-space:nowrap; }
+.dashboard-row { width:100%; display:flex; align-items:center; gap:10px; text-align:left; border:0; border-bottom:1px solid #edf0f2; background:transparent; padding:10px 3px; cursor:pointer; color:inherit; }
+.dashboard-row:last-child { border-bottom:0; }
+.dashboard-row:hover { background:rgba(26,188,156,.055); }
+.dashboard-date-chip { min-width:43px; text-align:center; font-size:11px; font-weight:700; color:#b96b16; background:#fff2df; border-radius:7px; padding:6px 4px; }
+.dashboard-row-main { min-width:0; flex:1; display:flex; flex-direction:column; gap:3px; }
+.dashboard-row-main strong { font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+.dashboard-row-main small { color:#84909a; font-size:11px; line-height:1.4; }
+.dashboard-arrow { color:#9aa4ac; font-size:22px; }
+.dashboard-note-icon { width:30px; text-align:center; font-size:17px; }
+.dashboard-finances { display:flex; flex-direction:column; gap:0; }
+.dashboard-finance-line { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 2px; border-bottom:1px solid #edf0f2; font-size:13px; }
+.dashboard-finance-line span { color:#74818b; }
+.dashboard-finance-line strong { font-size:14px; font-variant-numeric:tabular-nums; }
+.dashboard-finance-line .dashboard-positive { color:#168b69; }
+.dashboard-finance-total { border:0; margin-top:3px; padding-top:12px; font-weight:700; }
+.dashboard-finance-total span,.dashboard-finance-total strong { color:#34495e; }
+html.dark-theme .dashboard-heading h1 { color:#e4ebf0; }
+html.dark-theme .dashboard-card { background:#1b2731; border-color:#34434f; box-shadow:none; }
+html.dark-theme .dashboard-card-heading h2, html.dark-theme .dashboard-finance-total span, html.dark-theme .dashboard-finance-total strong { color:#e1e8ed; }
+html.dark-theme .dashboard-task, html.dark-theme .dashboard-row, html.dark-theme .dashboard-finance-line { border-color:#34434f; }
+html.dark-theme .dashboard-task.is-done span, html.dark-theme .dashboard-row-main small, html.dark-theme .dashboard-finance-line span { color:#9baab5; }
+html.dark-theme .dashboard-row { color:#e1e8ed; }
+html.dark-theme .dashboard-row:hover { background:rgba(26,188,156,.1); }
+html.dark-theme .dashboard-count { background:#173d37; color:#78d6bd; }
+@media (max-width:700px) {
+  .dashboard-grid { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .dashboard-heading h1 { font-size:22px; }
+  .dashboard-card { padding:13px; }
+  .dashboard-quick-actions { display:grid; grid-template-columns:1fr 1fr; }
+  .dashboard-quick-actions .btn:first-child { grid-column:1 / -1; }
+}
+
+
+/* Podgląd notatki z pulpitu — bez możliwości edycji */
+#note-modal.readonly-preview .note-checklist-add-row,
+#note-modal.readonly-preview #note-photos-input,
+#note-modal.readonly-preview .note-photo-controls > small,
+#note-modal.readonly-preview #note-photo-preview button,
+#note-modal.readonly-preview .note-checklist-edit-delete { display: none !important; }
+#note-modal.readonly-preview input:disabled,
+#note-modal.readonly-preview textarea[readonly] { opacity: 1; cursor: default; }
+#note-modal.readonly-preview .note-checklist-edit-text { opacity: 1; }
+.dashboard-card-amount { color: #d94b45; }
+html.dark-theme .dashboard-card-amount { color: #ff7770; }
+
+/* Pulpit 4.3.11 */
+.dashboard-task-heading-actions { display:flex; align-items:center; gap:8px; }
+.dashboard-finance-profit { display:flex; flex-direction:column; gap:5px; padding:11px 2px; border-bottom:1px solid #edf0f2; }
+.dashboard-finance-profit:last-child { border-bottom:0; }
+.dashboard-finance-profit span { color:#74818b; font-size:12px; }
+.dashboard-finance-profit strong { font-size:21px; font-variant-numeric:tabular-nums; }
+.dashboard-finance-profit .dashboard-positive { color:#168b69; }
+.dashboard-finance-profit .dashboard-negative { color:#d94b45; }
+html.dark-theme .dashboard-finance-profit { border-color:#34434f; }
+html.dark-theme .dashboard-finance-profit span { color:#9baab5; }
+.floating-dashboard-home { display:none; }
+@media (max-width:960px) {
+  .floating-dashboard-home { display:flex; position:fixed; z-index:1200; right:18px; bottom:20px; width:56px; height:56px; border:0; border-radius:50%; align-items:center; justify-content:center; background:#1abc9c; color:#fff; font-size:30px; line-height:1; box-shadow:0 4px 12px rgba(0,0,0,.28); cursor:pointer; }
+  .floating-dashboard-home:active { transform:scale(.96); }
+  body.dashboard-active .floating-dashboard-home { display:none; }
+}
+@media (max-width:560px) {
+  .dashboard-task-heading-actions { gap:5px; }
+  .dashboard-task-heading-actions .btn { padding:7px 9px; font-size:12px; }
+  .dashboard-finance-profit strong { font-size:19px; }
+}

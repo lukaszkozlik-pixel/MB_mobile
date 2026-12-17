@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#2c3e50" />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="dashboard-active">
   <!-- EKRAN LOGOWANIA / OTWARCIA BAZY -->
   <div class="modal-backdrop open" id="auth-modal" style="background: rgba(24, 34, 45, 0.94); z-index: 999;">
     <div class="modal-card" style="max-width: 460px;">
@@ -68,7 +68,8 @@
     <!-- MENU BOCZNE -->
     <aside class="sidebar">
       <div class="sidebar-title">MOJE BIURO</div>
-      <button class="menu-btn active" data-view="wizyty">📅 Kalendarz / Wizyty</button>
+      <button class="menu-btn active" data-view="pulpit">🏠 Pulpit</button>
+      <button class="menu-btn" data-view="wizyty">📅 Kalendarz / Wizyty</button>
       <button class="menu-btn" data-view="dziennik">📝 Dziennik Prac</button>
       <button class="menu-btn" data-view="finanse">💰 Finanse</button>
       <button class="menu-btn" data-view="remanent">📦 Remanent</button>
@@ -83,6 +84,39 @@
 
     <!-- GŁÓWNA TREŚĆ -->
     <main class="main-content">
+      <!-- ==================== PULPIT CODZIENNY ==================== -->
+      <section id="view-pulpit" class="view-section active">
+        <div class="dashboard-wrap">
+          <div class="dashboard-heading">
+            <div><h1>Dzień dobry!</h1><p id="dashboard-date" class="dashboard-muted"></p></div>
+            <button type="button" class="btn btn-neutral btn-sm" id="dashboard-refresh">↻ Odśwież</button>
+          </div>
+          <div class="dashboard-quick-actions">
+            <button type="button" class="btn btn-primary" id="dashboard-add-entry">＋ Wpis do dziennika</button>
+            <button type="button" class="btn btn-orange" id="dashboard-add-visit">＋ Nowa wizyta</button>
+            <button type="button" class="btn btn-teal" id="dashboard-add-note">＋ Nowa notatka</button>
+          </div>
+          <div class="dashboard-grid">
+            <div class="dashboard-card dashboard-tasks-card">
+              <div class="dashboard-card-heading"><h2>☑ Zadania na dziś</h2><div class="dashboard-task-heading-actions"><span id="dashboard-task-count" class="dashboard-count">—</span><button type="button" class="btn btn-orange btn-sm" id="dashboard-add-task">＋ Nowe zadanie</button></div></div>
+              <div id="dashboard-tasks" class="dashboard-list"></div>
+              <button type="button" class="dashboard-text-link" id="dashboard-open-checklist">Otwórz pełną listę zadań →</button>
+            </div>
+            <div class="dashboard-card">
+              <div class="dashboard-card-heading"><h2>📅 Najbliższe wizyty</h2><button type="button" class="dashboard-text-link" id="dashboard-open-visits">Kalendarz →</button></div>
+              <div id="dashboard-visits" class="dashboard-list"></div>
+            </div>
+            <div class="dashboard-card">
+              <div class="dashboard-card-heading"><h2>🔔 Ważne notatki</h2><button type="button" class="dashboard-text-link" id="dashboard-open-notes">Notatki →</button></div>
+              <div id="dashboard-notes" class="dashboard-list"></div>
+            </div>
+            <div class="dashboard-card">
+              <div class="dashboard-card-heading"><h2>💰 Finanse miesiąca</h2><button type="button" class="dashboard-text-link" id="dashboard-open-finances">Szczegóły →</button></div>
+              <div id="dashboard-finances" class="dashboard-finances"></div>
+            </div>
+          </div>
+        </div>
+      </section>
       <!-- ==================== 1. DZIENNIK PRAC ==================== -->
       <section id="view-dziennik" class="view-section">
         <div class="dziennik-grid">
@@ -277,7 +311,7 @@
       </section>
 
       <!-- ==================== 2. KALENDARZ / WIZYTY ==================== -->
-      <section id="view-wizyty" class="view-section active">
+      <section id="view-wizyty" class="view-section">
         <div class="visits-layout">
           <div class="panel-card">
             <div class="cal-header">
@@ -520,6 +554,8 @@
       <footer class="app-footer"><span id="app-version">Moje Biuro</span></footer>
     </main>
   </div>
+
+  <button type="button" id="floating-dashboard-home" class="floating-dashboard-home" aria-label="Wróć do pulpitu" title="Wróć do pulpitu">⌂</button>
 
   <!-- MODAL: DODAJ / EDYTUJ WPIS DZIENNIKA -->
   <div class="modal-backdrop" id="entry-modal">
