@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.11';
+const APP_VERSION = '4.3.12';
 let swRegistration = null;
 let swReloadPending = false;
 if ('serviceWorker' in navigator) {
@@ -215,7 +215,10 @@ async function refreshDashboard() {
 
   const upcoming = visits.filter(v => (v.date || '') >= date).sort((a,b) => ((a.date||'')+(a.time||'')).localeCompare((b.date||'')+(b.time||''))).slice(0,5);
   const visitBox = document.getElementById('dashboard-visits');
-  visitBox.innerHTML = upcoming.length ? upcoming.map(v => `<button type="button" class="dashboard-row dashboard-visit-row" data-dashboard-visit="${v.id}" data-dashboard-date="${escapeHtml(v.date || date)}"><span class="dashboard-date-chip">${v.date === date ? 'Dziś' : new Date(`${v.date}T12:00:00`).toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit'})}</span><span class="dashboard-row-main"><strong>${escapeHtml(v.address || v.description || 'Wizyta bez adresu')}</strong><small>${escapeHtml(v.time || 'Cały dzień')} · ${escapeHtml(v.type === 'prywatny' ? 'Prywatna' : 'Służbowa')}</small></span><span class="dashboard-arrow">›</span></button>`).join('') : '<p class="dashboard-empty">Brak zaplanowanych wizyt.</p>';
+  visitBox.innerHTML = upcoming.length ? upcoming.map(v => {
+    const isPrivate = v.type === 'prywatny';
+    return `<button type="button" class="dashboard-row dashboard-visit-row ${isPrivate ? 'dashboard-visit-private' : 'dashboard-visit-business'}" data-dashboard-visit="${v.id}" data-dashboard-date="${escapeHtml(v.date || date)}"><span class="dashboard-date-chip">${v.date === date ? 'Dziś' : new Date(`${v.date}T12:00:00`).toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit'})}</span><span class="dashboard-row-main"><strong>${escapeHtml(v.address || v.description || 'Wizyta bez adresu')}</strong><small>${escapeHtml(v.time || 'Cały dzień')}</small><span class="dashboard-visit-type ${isPrivate ? 'is-private' : 'is-business'}">${isPrivate ? 'Prywatna' : 'Służbowa'}</span></span><span class="dashboard-arrow">›</span></button>`;
+  }).join('') : '<p class="dashboard-empty">Brak zaplanowanych wizyt.</p>';
 
   const important = notes.filter(n => n.urgent || n.pinned).sort((a,b) => (Number(Boolean(b.urgent))*2+Number(Boolean(b.pinned))) - (Number(Boolean(a.urgent))*2+Number(Boolean(a.pinned)))).slice(0,5);
   const noteBox = document.getElementById('dashboard-notes');
