@@ -1616,3 +1616,52 @@ html.font-scale-active body *:not(svg):not(svg *) {
 .font-scale-setting { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:10px; }
 .font-scale-setting select { min-width:150px; padding:8px; border:1px solid #bdc3c7; border-radius:6px; background:var(--input-bg, #fff); color:inherit; }
 @media (max-width:560px) { .modal-backdrop { align-items:center; } .modal-card { max-height:85dvh; } }
+
+/* Odznaki stanu środków trwałych */
+.fa-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.fa-badge-nowy {
+  background: rgba(39, 174, 96, 0.16);
+  color: #1e8449;
+  border: 1px solid rgba(39, 174, 96, 0.35);
+}
+.fa-badge-uzywany {
+  background: rgba(52, 152, 219, 0.16);
+  color: #1f618d;
+  border: 1px solid rgba(52, 152, 219, 0.35);
+}
+.fa-badge-zuzyty {
+  background: rgba(230, 126, 34, 0.18);
+  color: #af601a;
+  border: 1px solid rgba(230, 126, 34, 0.4);
+}
+.fa-badge-likwidacja {
+  background: rgba(231, 76, 60, 0.16);
+  color: #b03a2e;
+  border: 1px solid rgba(231, 76, 60, 0.35);
+}
+.view-section:not(.active) {
+  display: none !important;
+}
+
+#view-remanent.view-section.active {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.dash-clickable {
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.dash-clickable:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}

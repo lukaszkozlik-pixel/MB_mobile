@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.14';
+const APP_VERSION = '4.3.15';
 
 function showDatabaseProgress(title, message = 'Przygotowywanie…', percent = 2) {
   const overlay = document.getElementById('database-progress-overlay');
@@ -189,6 +189,9 @@ let highlightedVisitId = null;
 let selectedInvRowId = null;
 let currentInvImageData = '';
 
+let selectedFaRowId = null;
+let currentFaImageData = '';
+
 let selectedWycenaRowId = null;
 let activeWycenaArchiveId = null;
 let syncthingDirHandle = null;
@@ -210,7 +213,10 @@ function switchView(target) {
   if (target === 'dziennik') refreshDziennik();
   if (target === 'finanse') refreshFinanse();
   if (target === 'wizyty') refreshWizyty();
-  if (target === 'remanent') loadRemanent();
+  if (target === 'remanent') {
+      loadRemanent();
+      loadFixedAssets();
+    }
   if (target === 'wyceny') loadWyceny();
   if (target === 'notatki') loadNotes();
   if (target === 'backup') refreshDatabaseSizeUI();
@@ -264,6 +270,25 @@ async function refreshDashboard() {
   const coloredProfit = (Number(totals.revenue) || 0) - (Number(totals.cost) || 0);
   const overallProfit = (Number(totals.journalRevenue) || 0) - (Number(totals.journalCost) || 0);
   document.getElementById('dashboard-finances').innerHTML = `<div class="dashboard-finance-profit"><span>Zysk</span><strong class="${coloredProfit >= 0 ? 'dashboard-positive' : 'dashboard-negative'}">${dashboardMoney(coloredProfit)}</strong></div><div class="dashboard-finance-profit"><span>Zysk całościowy</span><strong class="${overallProfit >= 0 ? 'dashboard-positive' : 'dashboard-negative'}">${dashboardMoney(overallProfit)}</strong></div>`;
+
+  const currYear = new Date().getFullYear();
+  const [invItems, fixedAssets] = await Promise.all([
+    DB.getInventoryItems(currYear),
+    DB.getFixedAssets()
+  ]);
+
+  const invTotal = invItems.reduce((sum, item) => sum + (Number(item.value) || 0), 0);
+  const faTotal = fixedAssets.reduce((sum, asset) => sum + (Number(asset.value) || 0), 0);
+  const combinedAssetsTotal = invTotal + faTotal;
+
+  const remEl = document.getElementById('dash-remanent-value');
+  const faEl = document.getElementById('dash-fixed-assets-value');
+  const totalEl = document.getElementById('dash-assets-total-value');
+
+  if (remEl) remEl.textContent = `${invTotal.toFixed(2)} zł`;
+  if (faEl) faEl.textContent = `${faTotal.toFixed(2)} zł`;
+  if (totalEl) totalEl.textContent = `${combinedAssetsTotal.toFixed(2)} zł`;
+
 }
 
 document.getElementById('dashboard-refresh').addEventListener('click', refreshDashboard);
@@ -1786,6 +1811,28 @@ async function loadRemanent() {
   const items = await DB.getInventoryItems(year);
   const tbody = document.getElementById('remanent-table-body');
   tbody.innerHTML = '';
+  
+  const copyBanner = document.getElementById('remanent-copy-banner');
+  const copyInfo = document.getElementById('remanent-copy-info');
+  const copyBtn = document.getElementById('btn-copy-prev-remanent');
+
+  if (copyBanner && copyInfo && copyBtn) {
+    if (items.length === 0 && !filterQ) {
+      const prevYear = year - 1;
+      const prevItems = await DB.getInventoryItems(prevYear);
+      if (prevItems.length > 0) {
+        copyInfo.textContent = `Brak pozycji w spisie z natury za rok ${year}. Znaleziono ${prevItems.length} pozycji z roku ${prevYear}.`;
+        copyBtn.textContent = `📋 Skopiuj remanent z 31.12.${prevYear} (${prevItems.length} pozycji)`;
+        copyBtn.dataset.fromYear = String(prevYear);
+        copyBtn.dataset.toYear = String(year);
+        copyBanner.style.display = 'block';
+      } else {
+        copyBanner.style.display = 'none';
+      }
+    } else {
+      copyBanner.style.display = 'none';
+    }
+  }
 
   let totalValue = 0;
   let displayedLp = 0; // Numeracja widocznych wierszy, niezależna od filtra.
@@ -1976,6 +2023,276 @@ document.getElementById('btn-save-inv').addEventListener('click', async () => {
   invModal.classList.remove('open');
   loadRemanent();
 });
+
+// Obsługa przycisku kopiowania remanentu z poprzedniego roku
+document.getElementById('btn-copy-prev-remanent')?.addEventListener('click', async (e) => {
+  const fromYear = Number(e.currentTarget.dataset.fromYear);
+  const toYear = Number(e.currentTarget.dataset.toYear);
+  if (!fromYear || !toYear) return;
+
+  if (!confirm(`Skopiować 1:1 wszystkie pozycje z remanentu za rok ${fromYear} do roku ${toYear}?`)) {
+    return;
+  }
+
+  const copiedCount = await DB.copyInventoryYear(fromYear, toYear);
+  await loadRemanent();
+  if (copiedCount === 0) {
+    alert(`Nie skopiowano pozycji — remanent za rok ${toYear} ma już zapisane pozycje lub rok ${fromYear} jest pusty.`);
+    return;
+  }
+  alert(`Skopiowano ${copiedCount} pozycji do remanentu za rok ${toYear}.`);
+});
+
+// =======================================================
+// 3B. ŚRODKI TRWAŁE FIRMY
+// =======================================================
+const FA_CONDITION_META = {
+  nowy: { label: 'Nowy', cls: 'fa-badge-nowy' },
+  'używany': { label: 'Używany', cls: 'fa-badge-uzywany' },
+  'zużyty': { label: 'Zużyty', cls: 'fa-badge-zuzyty' },
+  w_likwidacji: { label: 'W likwidacji', cls: 'fa-badge-likwidacja' }
+};
+
+function formatFaDate(dateStr) {
+  if (!dateStr) return '—';
+  const parts = String(dateStr).split('-');
+  if (parts.length === 3) return `${parts[2]}.${parts[1]}.${parts[0]}`;
+  return dateStr;
+}
+
+async function loadFixedAssets() {
+  const tbody = document.getElementById('fixed-assets-table-body');
+  if (!tbody) return;
+
+  const filterQ = (document.getElementById('fixed-assets-search')?.value || '').trim().toLowerCase();
+  const assets = await DB.getFixedAssets();
+  tbody.innerHTML = '';
+
+  let totalValue = 0;
+  let displayedLp = 0;
+
+  assets.forEach((asset) => {
+    const val = Number(asset.value) || 0;
+    totalValue += val;
+
+    const hay = `${asset.name || ''} ${asset.invoice_number || ''} ${asset.notes || ''}`.toLowerCase();
+    if (filterQ && !hay.includes(filterQ)) return;
+
+    displayedLp += 1;
+    const cond = FA_CONDITION_META[asset.condition] || FA_CONDITION_META['używany'];
+    const imgTag = asset.image_data ? `<img src="${asset.image_data}" class="thumb-img" alt="" />` : '';
+    const notesTag = asset.notes ? `<div style="font-size:11.5px; color:#666;">${escapeHtml(asset.notes)}</div>` : '';
+
+    const tr = document.createElement('tr');
+    tr.dataset.id = asset.id;
+    if (asset.id === selectedFaRowId) tr.classList.add('selected-row');
+
+    tr.innerHTML = `
+      <td>${displayedLp}</td>
+      <td>${imgTag}<strong>${escapeHtml(asset.name)}</strong>${notesTag}</td>
+      <td class="center">${escapeHtml(formatFaDate(asset.purchase_date))}</td>
+      <td class="center"><span class="fa-badge ${cond.cls}">${cond.label}</span></td>
+      <td>${escapeHtml(asset.invoice_number || '—')}</td>
+      <td class="num">${val.toFixed(2)} zł</td>
+      <td class="center">
+        <button class="btn btn-neutral btn-sm btn-edit-fa">✏️</button>
+        <button class="btn btn-danger btn-sm btn-del-fa">🗑</button>
+      </td>
+    `;
+
+    tr.addEventListener('click', () => {
+      selectedFaRowId = asset.id;
+      document.querySelectorAll('#fixed-assets-table-body tr').forEach((r) => r.classList.remove('selected-row'));
+      tr.classList.add('selected-row');
+    });
+    bindRowDoubleActivate(tr, () => openFaModal(asset));
+
+    tr.querySelector('.btn-edit-fa').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openFaModal(asset);
+    });
+
+    tr.querySelector('.btn-del-fa').addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (confirm(`Usunąć środek trwały "${asset.name}"?`)) {
+        await DB.deleteFixedAsset(asset.id);
+        loadFixedAssets();
+      }
+    });
+
+    tbody.appendChild(tr);
+  });
+
+  const totalLabel = document.getElementById('fixed-assets-total-label');
+  if (totalLabel) {
+    totalLabel.textContent = `ŁĄCZNA WARTOŚĆ ŚRODKÓW TRWAŁYCH: ${totalValue.toFixed(2)} zł`;
+  }
+}
+
+async function moveFixedAssetRow(direction) {
+  if (!selectedFaRowId) return;
+  const assets = await DB.getFixedAssets();
+  const idx = assets.findIndex((x) => x.id === selectedFaRowId);
+  if (idx === -1) return;
+  const newIdx = idx + direction;
+  if (newIdx < 0 || newIdx >= assets.length) return;
+
+  const ids = assets.map((x) => x.id);
+  const [moved] = ids.splice(idx, 1);
+  ids.splice(newIdx, 0, moved);
+  await DB.updateFixedAssetsLps(ids);
+  loadFixedAssets();
+}
+
+const faModal = document.getElementById('fa-modal');
+
+function openFaModal(asset = null) {
+  if (!faModal) return;
+  document.getElementById('fa-modal-title').textContent = asset ? 'Edytuj środek trwały' : 'Dodaj środek trwały';
+  document.getElementById('fa-id').value = asset ? asset.id : '';
+  document.getElementById('fa-name').value = asset ? asset.name : '';
+  document.getElementById('fa-purchase-date').value = asset ? (asset.purchase_date || '') : new Date().toISOString().slice(0, 10);
+  document.getElementById('fa-condition').value = asset ? (asset.condition || 'używany') : 'używany';
+  document.getElementById('fa-invoice').value = asset ? (asset.invoice_number || '') : '';
+  document.getElementById('fa-value').value = asset ? (Number(asset.value) || 0) : 0;
+  document.getElementById('fa-notes').value = asset ? (asset.notes || '') : '';
+  document.getElementById('fa-image-file').value = '';
+
+  currentFaImageData = asset && asset.image_data ? asset.image_data : '';
+  const prev = document.getElementById('fa-image-preview');
+  if (currentFaImageData) {
+    prev.src = currentFaImageData;
+    prev.style.display = 'inline-block';
+  } else {
+    prev.style.display = 'none';
+  }
+
+  faModal.classList.add('open');
+  document.getElementById('fa-name').focus();
+}
+
+document.getElementById('fa-image-file')?.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const maxDim = 120;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      currentFaImageData = canvas.toDataURL('image/jpeg', 0.75);
+      const prev = document.getElementById('fa-image-preview');
+      prev.src = currentFaImageData;
+      prev.style.display = 'inline-block';
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+document.getElementById('btn-clear-fa-img')?.addEventListener('click', () => {
+  currentFaImageData = '';
+  document.getElementById('fa-image-file').value = '';
+  document.getElementById('fa-image-preview').style.display = 'none';
+});
+
+document.getElementById('btn-add-fa')?.addEventListener('click', () => openFaModal(null));
+document.getElementById('btn-cancel-fa')?.addEventListener('click', () => faModal?.classList.remove('open'));
+document.getElementById('btn-fa-up')?.addEventListener('click', () => moveFixedAssetRow(-1));
+document.getElementById('btn-fa-down')?.addEventListener('click', () => moveFixedAssetRow(1));
+document.getElementById('fixed-assets-search')?.addEventListener('input', () => loadFixedAssets());
+
+document.getElementById('btn-save-fa')?.addEventListener('click', async () => {
+  const id = document.getElementById('fa-id').value;
+  const payload = {
+    name: document.getElementById('fa-name').value.trim(),
+    purchase_date: document.getElementById('fa-purchase-date').value,
+    condition: document.getElementById('fa-condition').value || 'używany',
+    invoice_number: document.getElementById('fa-invoice').value.trim(),
+    value: parseFloat(document.getElementById('fa-value').value) || 0,
+    notes: document.getElementById('fa-notes').value.trim(),
+    image_data: currentFaImageData
+  };
+
+  if (!payload.name) {
+    alert('Podaj nazwę środka trwałego.');
+    return;
+  }
+
+  if (id) {
+    await DB.updateFixedAsset(id, payload);
+  } else {
+    const existing = await DB.getFixedAssets();
+    payload.lp = existing.length + 1;
+    await DB.addFixedAsset(payload);
+  }
+
+  faModal?.classList.remove('open');
+  loadFixedAssets();
+});
+
+document.getElementById('btn-print-fa')?.addEventListener('click', async () => {
+  const assets = await DB.getFixedAssets();
+  const printDate = prompt('Podaj datę sporządzenia ewidencji środków trwałych (DD.MM.RRRR):', new Date().toLocaleDateString('pl-PL'));
+  if (!printDate) return;
+
+  let total = 0;
+  const rowsHtml = assets.map((asset, idx) => {
+    const val = Number(asset.value) || 0;
+    total += val;
+    const condLabel = (FA_CONDITION_META[asset.condition]?.label) || asset.condition || 'Używany';
+    return `
+      <tr>
+        <td style="text-align:center;">${idx + 1}</td>
+        <td>${escapeHtml(asset.name)}${asset.notes ? `<br/><small>${escapeHtml(asset.notes)}</small>` : ''}</td>
+        <td style="text-align:center;">${escapeHtml(formatFaDate(asset.purchase_date))}</td>
+        <td style="text-align:center;">${escapeHtml(condLabel)}</td>
+        <td>${escapeHtml(asset.invoice_number || '—')}</td>
+        <td style="text-align:right;">${val.toFixed(2)}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const printArea = document.getElementById('print-area');
+  printArea.style.display = 'block';
+  printArea.innerHTML = `
+    <h2 style="text-align:center; margin-bottom:4px;">EWIDENCJA ŚRODKÓW TRWAŁYCH</h2>
+    <p style="text-align:center; margin-bottom:16px;">stan na dzień ${escapeHtml(printDate)} r.</p>
+    <table style="width:100%; border-collapse:collapse; font-size:11px;" border="1">
+      <thead>
+        <tr style="background:#e5e5e5;">
+          <th>Lp</th>
+          <th>Nazwa środka trwałego</th>
+          <th>Data zakupu</th>
+          <th>Aktualny stan</th>
+          <th>Nr faktury</th>
+          <th>Wartość (zł)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+        <tr>
+          <td></td>
+          <td colspan="3">Ewidencję zakończono na pozycji: ${assets.length}</td>
+          <td style="text-align:right;"><strong>SUMA:</strong></td>
+          <td style="text-align:right;"><strong>${total.toFixed(2)} zł</strong></td>
+        </tr>
+      </tbody>
+    </table>
+    <div style="display:flex; justify-content:space-around; margin-top:45px; font-size:11px; text-align:center;">
+      <div>........................................<br/>podpis osoby sporządzającej</div>
+      <div>........................................<br/>podpis właściciela</div>
+    </div>
+  `;
+
+  window.print();
+  printArea.style.display = 'none';
+});
+
 
 document.getElementById('btn-print-inv').addEventListener('click', async () => {
   const year = Number(document.getElementById('remanent-year-select').value);
@@ -3705,5 +4022,36 @@ async function init() {
   document.getElementById('auth-resume-panel').style.display = recoverableLocalSession ? 'block' : 'none';
   document.getElementById('auth-password').focus();
 }
+
+function openRemanentFromDashboard(scrollToFixedAssets = false) {
+  switchView('remanent');
+  const remSection = document.getElementById('view-remanent');
+  if (!remSection) return;
+
+  if (scrollToFixedAssets) {
+    setTimeout(() => {
+      const faCard = document.getElementById('fixed-assets-table-body')?.closest('.panel-card');
+      if (faCard) faCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  } else {
+    remSection.scrollTop = 0;
+  }
+}
+
+[
+  { id: 'dash-remanent-card', scrollFa: false },
+  { id: 'dash-assets-total-card', scrollFa: false },
+  { id: 'dash-fixed-assets-card', scrollFa: true }
+].forEach(({ id, scrollFa }) => {
+  const card = document.getElementById(id);
+  if (!card) return;
+  card.addEventListener('click', () => openRemanentFromDashboard(scrollFa));
+  card.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openRemanentFromDashboard(scrollFa);
+    }
+  });
+});
 
 init();

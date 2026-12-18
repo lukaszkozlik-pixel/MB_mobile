@@ -1,7 +1,7 @@
 // Lokalna baza danych IndexedDB dla całego pakietu Moje Biuro PWA
 
 const DB_NAME = 'MojeBiuroPWADB';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise = null;
 
@@ -20,6 +20,10 @@ function openDB() {
       if (!db.objectStoreNames.contains('inventory')) {
         const s = db.createObjectStore('inventory', { keyPath: 'id', autoIncrement: true });
         s.createIndex('year', 'year', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('fixed_assets')) {
+        const s = db.createObjectStore('fixed_assets', { keyPath: 'id', autoIncrement: true });
+        s.createIndex('lp', 'lp', { unique: false });
       }
       if (!db.objectStoreNames.contains('settings')) {
         db.createObjectStore('settings', { keyPath: 'key' });
@@ -73,8 +77,6 @@ async function withStore(storeName, mode, callback) {
     let requestResult = Promise.resolve(undefined);
     try {
       result = callback(store);
-      // Podpinamy on-success/on-error od razu. Odczytywanie IDBRequest dopiero
-      // po tx.oncomplete może zawiesić Promise, bo zdarzenie requestu już minęło.
       if (typeof IDBRequest !== 'undefined' && result instanceof IDBRequest) {
         requestResult = reqToPromise(result);
       }
@@ -376,8 +378,6 @@ export const DB = {
 
     const descriptions = [];
     await iterateCursor(idx, range, (r) => {
-      // Wygenerowane raporty są archiwizowane w dzienniku, ale nie mogą
-      // ponownie wejść do obliczeń kolorowych (powodowałoby to podwajanie sum).
       if (r.description_html && !/^RAPORT (?:MIESIĘCZNY|ROCZNY):/i.test(String(r.address || ''))) {
         descriptions.push(r.description_html);
       }
@@ -394,8 +394,6 @@ export const DB = {
 
     const descriptions = [];
     await iterateCursor(idx, range, (r) => {
-      // Wygenerowane raporty są archiwizowane w dzienniku, ale nie mogą
-      // ponownie wejść do obliczeń kolorowych (powodowałoby to podwajanie sum).
       if (r.description_html && !/^RAPORT (?:MIESIĘCZNY|ROCZNY):/i.test(String(r.address || ''))) {
         descriptions.push(r.description_html);
       }
@@ -640,6 +638,121 @@ export const DB = {
     await this.markDirty();
   },
 
+async copyInventoryYear(fromYear, toYear) {
+    const srcItems = await this.getInventoryItems(fromYear);
+    if (!srcItems.length) return 0;
+
+    const existingTarget = await this.getInventoryItems(toYear);
+    if (existingTarget.length) return 0;
+
+    const db = await openDB();
+    const tx = db.transaction('inventory', 'readwrite');
+    const store = tx.objectStore('inventory');
+
+    for (let i = 0; i < srcItems.length; i++) {
+      const src = srcItems[i];
+      const price = Number(src.purchase_price) || 0;
+      const qty = Number(src.quantity) || 0;
+      const actualQty = Number(src.actual_quantity) || 0;
+      const hasValue = src.value !== null && src.value !== undefined && src.value !== '';
+      const value = hasValue ? (Number(src.value) || 0) : (price * qty);
+
+      const record = {
+        created_at: new Date().toISOString(),
+        year: Number(toYear),
+        lp: Number(src.lp) || (i + 1),
+        name: src.name || '',
+        unit: src.unit || 'szt.',
+        purchase_price: price,
+        quantity: qty,
+        actual_quantity: actualQty,
+        value,
+        image_data: src.image_data || ''
+      };
+      store.add(record);
+    }
+
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return srcItems.length;
+  },
+
+  // === ŚRODKI TRWAŁE ===
+  async getFixedAssets() {
+    const db = await openDB();
+    const tx = db.transaction('fixed_assets', 'readonly');
+    const rows = await reqToPromise(tx.objectStore('fixed_assets').getAll());
+    return rows.sort((a, b) => (a.lp || 0) - (b.lp || 0) || a.id - b.id);
+  },
+
+  async addFixedAsset(asset) {
+    const record = {
+      created_at: new Date().toISOString(),
+      lp: Number(asset.lp) || 1,
+      name: asset.name || '',
+      purchase_date: asset.purchase_date || '',
+      condition: asset.condition || 'używany',
+      invoice_number: asset.invoice_number || '',
+      value: Number(asset.value) || 0,
+      notes: asset.notes || '',
+      image_data: asset.image_data || ''
+    };
+    return withStore('fixed_assets', 'readwrite', (store) => store.add(record));
+  },
+
+  async updateFixedAsset(id, asset) {
+    const db = await openDB();
+    const tx = db.transaction('fixed_assets', 'readwrite');
+    const store = tx.objectStore('fixed_assets');
+    const existing = await reqToPromise(store.get(Number(id)));
+    if (!existing) return;
+
+    const updated = {
+      ...existing,
+      name: asset.name || '',
+      purchase_date: asset.purchase_date || '',
+      condition: asset.condition || 'używany',
+      invoice_number: asset.invoice_number || '',
+      value: Number(asset.value) || 0,
+      notes: asset.notes || '',
+      image_data: asset.image_data !== undefined ? asset.image_data : existing.image_data
+    };
+    const putReq = store.put(updated);
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+    return putReq.result;
+  },
+
+  async deleteFixedAsset(id) {
+    return withStore('fixed_assets', 'readwrite', (store) => {
+      store.delete(Number(id));
+    });
+  },
+
+  async updateFixedAssetsLps(orderedIds) {
+    const db = await openDB();
+    const tx = db.transaction('fixed_assets', 'readwrite');
+    const store = tx.objectStore('fixed_assets');
+    for (let i = 0; i < orderedIds.length; i++) {
+      const item = await reqToPromise(store.get(Number(orderedIds[i])));
+      if (item) {
+        item.lp = i + 1;
+        store.put(item);
+      }
+    }
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    await this.markDirty();
+  },
+
   // === WYCENY (KREATOR I ARCHIWUM) ===
   async getValuationItems() {
     const db = await openDB();
@@ -776,13 +889,19 @@ export const DB = {
   // === PEŁNY EKSPORT / IMPORT Z REWIZJAMI I CZYSZCZENIEM SESJI ===
   async exportFullSnapshot({ onProgress } = {}) {
     const db = await openDB();
-    const names = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
+    const names = [
+      'transactions', 'inventory', 'fixed_assets', 'settings',
+      'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
+    ];
     const rows = {};
     for (let i = 0; i < names.length; i++) {
       rows[names[i]] = await reqToPromise(db.transaction(names[i], 'readonly').objectStore(names[i]).getAll());
       if (typeof onProgress === 'function') onProgress(8 + Math.round(((i + 1) / names.length) * 52), `Odczytywanie tabeli: ${names[i]}…`);
     }
-    const { transactions, inventory, settings, visits, notes, valuation_items, valuation_archive, day_checklists } = rows;
+    const {
+      transactions, inventory, fixed_assets, settings,
+      visits, notes, valuation_items, valuation_archive, day_checklists
+    } = rows;
 
     const cleanSettings = settings.filter(
       (s) => !['syncthing_dir_handle', 'local_revision'].includes(s.key)
@@ -792,14 +911,15 @@ export const DB = {
     const nextRev = prevRev + 1;
 
     try { await this.commitRevision(nextRev); } catch (_) {}
-    
+
     return {
       app: 'Moje Biuro PWA',
-      schema_version: 3,
+      schema_version: 4,
       revision: nextRev,
       exported_at: new Date().toISOString(),
       transactions,
       inventory,
+      fixed_assets,
       settings: cleanSettings,
       visits,
       notes,
@@ -829,7 +949,10 @@ export const DB = {
 
     const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
     const db = await openDB();
-    const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
+    const stores = [
+      'transactions', 'inventory', 'fixed_assets', 'settings',
+      'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
+    ];
     const tx = db.transaction(stores, 'readwrite');
 
     const totalRows = stores.reduce((sum, name) => sum + ((snapshot[name] || []).length), 0);
@@ -864,7 +987,10 @@ export const DB = {
 
   async hasLocalData() {
     const db = await openDB();
-    const stores = ['transactions', 'inventory', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
+    const stores = [
+      'transactions', 'inventory', 'fixed_assets', 'visits',
+      'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
+    ];
     const counts = await Promise.all(stores.map((name) => reqToPromise(db.transaction(name, 'readonly').objectStore(name).count())));
     if (counts.some((count) => count > 0)) return true;
     const revision = Number(await this.getRawSetting('local_revision', 0)) || 0;
@@ -874,12 +1000,12 @@ export const DB = {
   },
 
   async clearWorkingData() {
-    // Świadome wylogowanie: czyścimy dane robocze, wersje robocze,
-    // ustawienia sesji i rewizję, ale zachowujemy uchwyt folderu Syncthing.
-    // Dzięki temu po ponownym logowaniu nie trzeba wskazywać folderu ponownie.
     const db = await openDB();
     const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
-    const stores = ['transactions', 'inventory', 'settings', 'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'];
+    const stores = [
+      'transactions', 'inventory', 'fixed_assets', 'settings',
+      'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
+    ];
     const tx = db.transaction(stores, 'readwrite');
     for (const sName of stores) tx.objectStore(sName).clear();
     if (dirHandle) {
@@ -896,7 +1022,7 @@ export const DB = {
   async getDatabaseStats() {
     const db = await openDB();
     const storeNames = [
-      'transactions', 'inventory', 'settings', 'visits',
+      'transactions', 'inventory', 'fixed_assets', 'settings', 'visits',
       'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
     ];
     const encoder = new TextEncoder();
@@ -923,7 +1049,7 @@ export const DB = {
               photoCount++;
             }
           }
-        } else if (name === 'inventory' && row.image_data) {
+        } else if ((name === 'inventory' || name === 'fixed_assets') && row.image_data) {
           photoBytes += getStrBytes(row.image_data);
           photoCount++;
         }

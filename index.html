@@ -114,6 +114,18 @@
               <div class="dashboard-card-heading"><h2>💰 Finanse miesiąca</h2><button type="button" class="dashboard-text-link" id="dashboard-open-finances">Szczegóły →</button></div>
               <div id="dashboard-finances" class="dashboard-finances"></div>
             </div>
+             <div class="panel-card dash-clickable" id="dash-remanent-card" role="button" tabindex="0" title="Przejdź do spisu z natury">
+    <div class="kpi-label">📦 Remanent (bieżący rok)</div>
+    <div class="kpi-value" id="dash-remanent-value">0,00 zł</div>
+  </div>
+  <div class="panel-card dash-clickable" id="dash-fixed-assets-card" role="button" tabindex="0" title="Przejdź do środków trwałych">
+    <div class="kpi-label">🏢 Środki trwałe</div>
+    <div class="kpi-value" id="dash-fixed-assets-value">0,00 zł</div>
+  </div>
+  <div class="panel-card dash-clickable" id="dash-assets-total-card" role="button" tabindex="0" title="Przejdź do ewidencji majątku">
+    <div class="kpi-label">💼 Majątek łącznie (remanent + ŚT)</div>
+    <div class="kpi-value" id="dash-assets-total-value">0,00 zł</div>
+  </div>
           </div>
         </div>
       </section>
@@ -349,12 +361,12 @@
 
       <!-- ==================== 3. REMANENT ==================== -->
       <section id="view-remanent" class="view-section">
-        <div class="panel-card" style="height: 100%;">
+        <div class="panel-card">
           <div class="row-gap" style="justify-content: space-between;">
             <div class="row-gap">
-              <strong>Rok:</strong>
+              <strong>📦 Spis z natury (Remanent) — Rok:</strong>
               <select id="remanent-year-select"></select>
-              <input type="text" id="remanent-search" placeholder="🔍 Szukaj towaru..." style="min-width: 240px;" />
+              <input type="text" id="remanent-search" placeholder="🔍 Szukaj towaru..." style="min-width: 220px;" />
             </div>
             <div class="row-gap">
               <button class="btn btn-neutral btn-sm" id="btn-inv-up" title="Przesuń zaznaczony wiersz w górę">▲ Góra</button>
@@ -362,6 +374,12 @@
               <button class="btn btn-primary" id="btn-add-inv">➕ Dodaj towar</button>
               <button class="btn btn-orange" id="btn-print-inv">🖨️ Drukuj / PDF</button>
             </div>
+          </div>
+
+          <!-- BANER KOPIOWANIA Z POPRZEDNIEGO ROKU -->
+          <div id="remanent-copy-banner" style="display:none; padding: 14px; border: 1px dashed #3498db; border-radius: 10px; background: rgba(52, 152, 219, 0.08); text-align: center;">
+            <p id="remanent-copy-info" style="margin: 0 0 10px; font-weight: 600;"></p>
+            <button type="button" class="btn btn-primary" id="btn-copy-prev-remanent">📋 Skopiuj remanent</button>
           </div>
 
           <div class="table-wrap">
@@ -385,6 +403,43 @@
 
           <div class="yearly-total-banner" id="remanent-total-label" style="text-align: right;">
             ŁĄCZNA WARTOŚĆ SPISU: 0.00 zł
+          </div>
+        </div>
+
+        <!-- ŚRODKI TRWAŁE FIRMY -->
+        <div class="panel-card">
+          <div class="row-gap" style="justify-content: space-between;">
+            <div class="row-gap">
+              <strong>🏢 Środki trwałe firmy</strong>
+              <input type="text" id="fixed-assets-search" placeholder="🔍 Szukaj środka trwałego..." style="min-width: 220px;" />
+            </div>
+            <div class="row-gap">
+              <button class="btn btn-neutral btn-sm" id="btn-fa-up" title="Przesuń zaznaczony wiersz w górę">▲ Góra</button>
+              <button class="btn btn-neutral btn-sm" id="btn-fa-down" title="Przesuń zaznaczony wiersz w dół">▼ Dół</button>
+              <button class="btn btn-primary" id="btn-add-fa">➕ Dodaj środek trwały</button>
+              <button class="btn btn-orange" id="btn-print-fa">🖨️ Drukuj / PDF</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 45px;">Lp</th>
+                  <th>Nazwa środka trwałego</th>
+                  <th class="center" style="width: 115px;">Data zakupu</th>
+                  <th class="center" style="width: 130px;">Aktualny stan</th>
+                  <th style="width: 140px;">Nr faktury</th>
+                  <th class="num" style="width: 115px;">Wartość</th>
+                  <th style="width: 90px;">Akcje</th>
+                </tr>
+              </thead>
+              <tbody id="fixed-assets-table-body"></tbody>
+            </table>
+          </div>
+
+          <div class="yearly-total-banner" id="fixed-assets-total-label" style="text-align: right;">
+            ŁĄCZNA WARTOŚĆ ŚRODKÓW TRWAŁYCH: 0.00 zł
           </div>
         </div>
       </section>
@@ -725,6 +780,51 @@
       <div class="row-gap" style="justify-content: flex-end;">
         <button type="button" class="btn btn-danger" id="btn-cancel-inv">Anuluj</button>
         <button type="button" class="btn btn-success" id="btn-save-inv">💾 Zapisz</button>
+      </div>
+    </div>
+  </div>
+  
+  <!-- MODAL: DODAJ / EDYTUJ ŚRODEK TRWAŁY -->
+  <div class="modal-backdrop" id="fa-modal">
+    <div class="modal-card" style="max-width: 540px;">
+      <h3 id="fa-modal-title">Szczegóły środka trwałego</h3>
+      <input type="hidden" id="fa-id" />
+
+      <div class="form-grid">
+        <label>Zdjęcie:</label>
+        <div class="row-gap">
+          <input type="file" id="fa-image-file" accept="image/*" />
+          <button type="button" class="btn btn-neutral btn-sm" id="btn-clear-fa-img">Usuń</button>
+          <img id="fa-image-preview" class="thumb-img" style="display:none;" alt="podgląd" />
+        </div>
+
+        <label>Nazwa:</label>
+        <input type="text" id="fa-name" placeholder="np. Laptop Dell Latitude, Wiertarka..." />
+
+        <label>Data zakupu:</label>
+        <input type="date" id="fa-purchase-date" />
+
+        <label>Aktualny stan:</label>
+        <select id="fa-condition">
+          <option value="nowy">Nowy</option>
+          <option value="używany" selected>Używany</option>
+          <option value="zużyty">Zużyty</option>
+          <option value="w_likwidacji">W likwidacji</option>
+        </select>
+
+        <label>Nr faktury:</label>
+        <input type="text" id="fa-invoice" placeholder="np. FV 12/05/2026" />
+
+        <label>Wartość (zł):</label>
+        <input type="number" id="fa-value" step="0.01" min="0" value="0" />
+
+        <label>Uwagi:</label>
+        <input type="text" id="fa-notes" placeholder="Opcjonalne informacje, nr seryjny..." />
+      </div>
+
+      <div class="row-gap" style="justify-content: flex-end;">
+        <button type="button" class="btn btn-danger" id="btn-cancel-fa">Anuluj</button>
+        <button type="button" class="btn btn-success" id="btn-save-fa">💾 Zapisz</button>
       </div>
     </div>
   </div>
