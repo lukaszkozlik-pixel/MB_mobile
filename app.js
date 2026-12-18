@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.13';
+const APP_VERSION = '4.3.14';
 
 function showDatabaseProgress(title, message = 'Przygotowywanie…', percent = 2) {
   const overlay = document.getElementById('database-progress-overlay');
@@ -250,9 +250,11 @@ async function refreshDashboard() {
     return !visitTime || visitTime > todayTime;
   }).sort((a,b) => ((a.date||'')+(a.all_day ? '00:00' : (a.time||'00:00'))).localeCompare((b.date||'')+(b.all_day ? '00:00' : (b.time||'00:00')))).slice(0,5);
   const visitBox = document.getElementById('dashboard-visits');
+  const tomorrow = new Date(dateObj); tomorrow.setDate(tomorrow.getDate() + 1);
+  const tomorrowISO = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth()+1).padStart(2,'0')}-${String(tomorrow.getDate()).padStart(2,'0')}`;
   visitBox.innerHTML = upcoming.length ? upcoming.map(v => {
     const isPrivate = v.type === 'prywatny';
-    return `<button type="button" class="dashboard-row dashboard-visit-row ${isPrivate ? 'dashboard-visit-private' : 'dashboard-visit-business'}" data-dashboard-visit="${v.id}" data-dashboard-date="${escapeHtml(v.date || date)}"><span class="dashboard-date-chip">${v.date === date ? 'Dziś' : new Date(`${v.date}T12:00:00`).toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit'})}</span><span class="dashboard-row-main"><strong>${escapeHtml(v.address || v.description || 'Wizyta bez adresu')}</strong><small>${escapeHtml(v.all_day ? 'Cały dzień' : (v.time || 'Godzina nieustalona'))}</small><span class="dashboard-visit-type ${isPrivate ? 'is-private' : 'is-business'}">${isPrivate ? 'Prywatna' : 'Służbowa'}</span></span><span class="dashboard-arrow">›</span></button>`;
+    return `<button type="button" class="dashboard-row dashboard-visit-row ${isPrivate ? 'dashboard-visit-private' : 'dashboard-visit-business'}" data-dashboard-visit="${v.id}" data-dashboard-date="${escapeHtml(v.date || date)}"><span class="dashboard-date-chip">${v.date === date ? 'Dziś' : (v.date === tomorrowISO ? 'JUTRO' : new Date(`${v.date}T12:00:00`).toLocaleDateString('pl-PL',{day:'2-digit',month:'2-digit'}))}</span><span class="dashboard-row-main"><strong>${escapeHtml(v.address || v.description || 'Wizyta bez adresu')}</strong><small>${escapeHtml(v.all_day ? 'Cały dzień' : (v.time || 'Godzina nieustalona'))}</small><span class="dashboard-visit-type ${isPrivate ? 'is-private' : 'is-business'}">${isPrivate ? 'Prywatna' : 'Służbowa'}</span></span><span class="dashboard-arrow">›</span></button>`;
   }).join('') : '<p class="dashboard-empty">Brak zaplanowanych wizyt.</p>';
 
   const important = notes.filter(n => n.urgent || n.pinned).sort((a,b) => (Number(Boolean(b.urgent))*2+Number(Boolean(b.pinned))) - (Number(Boolean(a.urgent))*2+Number(Boolean(a.pinned)))).slice(0,5);
@@ -3408,6 +3410,41 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
   }
 });
 
+let fontScaleObserver = null;
+
+function applyFontScale(value) {
+  const scale = Math.min(1.3, Math.max(0.85, Number(value) || 1));
+  const root = document.documentElement;
+  root.style.setProperty('--app-font-scale', String(scale));
+
+  const markFontSizes = (nodes) => {
+    const wasEnabled = root.classList.contains('font-scale-active');
+    root.classList.remove('font-scale-active');
+    nodes.forEach((node) => {
+      if (!(node instanceof HTMLElement) || node.matches('svg, svg *')) return;
+      const all = [node, ...node.querySelectorAll('*')];
+      all.forEach((el) => {
+        if (!(el instanceof HTMLElement) || el.matches('svg, svg *')) return;
+        const size = getComputedStyle(el).fontSize;
+        if (size && size !== '0px') el.style.setProperty('--base-font-size', size);
+      });
+    });
+    if (wasEnabled || scale !== 1) root.classList.add('font-scale-active');
+    else root.classList.remove('font-scale-active');
+  };
+
+  markFontSizes([document.body]);
+  if (fontScaleObserver) fontScaleObserver.disconnect();
+  fontScaleObserver = new MutationObserver((mutations) => {
+    const added = [];
+    mutations.forEach((mutation) => mutation.addedNodes.forEach((node) => {
+      if (node instanceof HTMLElement) added.push(node);
+    }));
+    if (added.length) markFontSizes(added);
+  });
+  fontScaleObserver.observe(document.body, { childList: true, subtree: true });
+}
+
 function applyTheme(isDark) {
   document.documentElement.classList.toggle('dark-theme', !!isDark);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -3420,10 +3457,19 @@ async function loadSettingsUI() {
   document.getElementById('set-margin').value = await DB.getSetting('store_margin', '20');
   document.getElementById('set-low-stock').value = await DB.getSetting('low_stock_threshold', '3');
   const dark = (await DB.getSetting('dark_theme', 'false')) === 'true';
+  const fontScale = await DB.getSetting('font_scale', '1');
+  const fontSelect = document.getElementById('set-font-scale');
+  if (fontSelect) fontSelect.value = fontScale;
+  applyFontScale(fontScale);
   const themeToggle = document.getElementById('set-dark-theme');
   if (themeToggle) themeToggle.checked = dark;
   applyTheme(dark);
 }
+
+document.getElementById('set-font-scale').addEventListener('change', async (event) => {
+  applyFontScale(event.target.value);
+  await DB.saveSetting('font_scale', event.target.value);
+});
 
 document.getElementById('set-dark-theme').addEventListener('change', async (event) => {
   const enabled = event.target.checked;

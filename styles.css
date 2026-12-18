@@ -1601,3 +1601,18 @@ html.dark-theme .dashboard-visit-type.is-private { color:#9bd2f5; background:#20
 .dark-theme .database-progress-card { background:#202c38; color:#edf2f6; }
 .dark-theme .database-progress-meta, .dark-theme .database-progress-meta strong { color:#d5dee6; }
 .dark-theme .database-progress-track { background:#3a4855; }
+
+
+/* Skalowanie typografii oraz bezpieczna wysokość wszystkich okien modalnych */
+/* Globalne skalowanie typografii: obejmuje również elementy z font-size zapisanym w px. */
+:root { --app-font-scale: 1; }
+html.font-scale-active body *:not(svg):not(svg *) {
+  font-size: calc(var(--base-font-size, 1rem) * var(--app-font-scale)) !important;
+}
+.modal-card { max-height: 85vh; max-height: 85dvh; overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 960px) {
+  body:has(.modal-backdrop.open) .floating-dashboard-home { display: none !important; }
+}
+.font-scale-setting { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:10px; }
+.font-scale-setting select { min-width:150px; padding:8px; border:1px solid #bdc3c7; border-radius:6px; background:var(--input-bg, #fff); color:inherit; }
+@media (max-width:560px) { .modal-backdrop { align-items:center; } .modal-card { max-height:85dvh; } }
