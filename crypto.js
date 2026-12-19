@@ -26,6 +26,14 @@ function base64ToBuf(base64) {
   return bytes.buffer;
 }
 
+// Hasła z polskimi znakami mogą mieć różną reprezentację Unicode (NFC/NFD) zależnie
+// od urządzenia. Nowe kopie zawsze szyfrujemy hasłem w NFC; przy odczycie próbujemy
+// NFC, a potem postać surową (zgodność ze starymi plikami).
+function passwordCandidates(password) {
+  const nfc = String(password).normalize('NFC');
+  return nfc === password ? [nfc] : [nfc, password];
+}
+
 async function deriveAesKey(password, salt, iterations) {
   const enc = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
@@ -57,7 +65,7 @@ export async function encryptBackupObject(dataObj, password) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const iterations = DEFAULT_PBKDF2_ITERATIONS;
-  const key = await deriveAesKey(password, salt, iterations);
+  const key = await deriveAesKey(passwordCandidates(password)[0], salt, iterations);
 
   const enc = new TextEncoder();
   const plaintext = enc.encode(JSON.stringify(dataObj));
@@ -114,17 +122,20 @@ export async function decryptBackupFileText(fileText, password) {
     throw new Error('Plik kopii jest uszkodzony lub ma nieprawidłowe parametry.');
   }
 
-  const key = await deriveAesKey(password, salt, iterations);
-
+  let decryptedBuf = null;
+  for (const candidate of passwordCandidates(password)) {
+    const key = await deriveAesKey(candidate, salt, iterations);
+    try {
+      decryptedBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+      break;
+    } catch {
+      decryptedBuf = null;
+    }
+  }
+  if (!decryptedBuf) throw new Error('Błędne hasło lub uszkodzony plik bazy!');
   try {
-    const decryptedBuf = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv },
-      key,
-      ciphertext
-    );
-    const dec = new TextDecoder();
-    return JSON.parse(dec.decode(decryptedBuf));
+    return JSON.parse(new TextDecoder().decode(decryptedBuf));
   } catch {
-    throw new Error('Błędne hasło lub uszkodzony plik bazy!');
+    throw new Error('Plik został odszyfrowany, ale jego zawartość jest uszkodzona.');
   }
 }

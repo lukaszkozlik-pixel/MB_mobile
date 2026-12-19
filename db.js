@@ -13,38 +13,31 @@ function openDB() {
 
     req.onupgradeneeded = (e) => {
       const db = e.target.result;
-      if (!db.objectStoreNames.contains('transactions')) {
-        const s = db.createObjectStore('transactions', { keyPath: 'id', autoIncrement: true });
-        s.createIndex('date', 'date', { unique: false });
-      }
-      if (!db.objectStoreNames.contains('inventory')) {
-        const s = db.createObjectStore('inventory', { keyPath: 'id', autoIncrement: true });
-        s.createIndex('year', 'year', { unique: false });
-      }
-      if (!db.objectStoreNames.contains('fixed_assets')) {
-        const s = db.createObjectStore('fixed_assets', { keyPath: 'id', autoIncrement: true });
-        s.createIndex('lp', 'lp', { unique: false });
-      }
-      if (!db.objectStoreNames.contains('settings')) {
-        db.createObjectStore('settings', { keyPath: 'key' });
-      }
-      if (!db.objectStoreNames.contains('visits')) {
-        const s = db.createObjectStore('visits', { keyPath: 'id', autoIncrement: true });
-        s.createIndex('date', 'date', { unique: false });
-      }
-      if (!db.objectStoreNames.contains('notes')) {
-        db.createObjectStore('notes', { keyPath: 'id', autoIncrement: true });
-      }
-      if (!db.objectStoreNames.contains('valuation_items')) {
-        const s = db.createObjectStore('valuation_items', { keyPath: 'id', autoIncrement: true });
-        s.createIndex('position', 'position', { unique: false });
-      }
-      if (!db.objectStoreNames.contains('valuation_archive')) {
-        db.createObjectStore('valuation_archive', { keyPath: 'id', autoIncrement: true });
-      }
-      if (!db.objectStoreNames.contains('day_checklists')) {
-        db.createObjectStore('day_checklists', { keyPath: 'date' });
-      }
+      const upgradeTx = e.target.transaction;
+      // Tworzy brakujące tabele ORAZ brakujące indeksy w już istniejących tabelach,
+      // więc dodanie indeksu w przyszłości wymaga tylko podbicia DB_VERSION.
+      const ensureStore = (name, options, indexes = []) => {
+        const store = db.objectStoreNames.contains(name)
+          ? upgradeTx.objectStore(name)
+          : db.createObjectStore(name, options);
+        for (const [indexName, keyPath] of indexes) {
+          if (!store.indexNames.contains(indexName)) store.createIndex(indexName, keyPath, { unique: false });
+        }
+      };
+      const auto = { keyPath: 'id', autoIncrement: true };
+      ensureStore('transactions', auto, [['date', 'date']]);
+      ensureStore('inventory', auto, [['year', 'year']]);
+      ensureStore('fixed_assets', auto, [['lp', 'lp']]);
+      ensureStore('settings', { keyPath: 'key' });
+      ensureStore('visits', auto, [['date', 'date']]);
+      ensureStore('notes', auto);
+      ensureStore('valuation_items', auto, [['position', 'position']]);
+      ensureStore('valuation_archive', auto);
+      ensureStore('day_checklists', { keyPath: 'date' });
+    };
+
+    req.onblocked = () => {
+      console.warn('Aktualizacja bazy czeka na zamknięcie innych kart z tą aplikacją.');
     };
 
     req.onsuccess = () => {
@@ -112,6 +105,25 @@ function reqToPromise(req) {
   });
 }
 
+function txDone(tx) {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Błąd transakcji IndexedDB.'));
+    tx.onabort = () => reject(tx.error || new Error('Transakcja IndexedDB została przerwana (np. brak miejsca w przeglądarce).'));
+  });
+}
+
+// Odczyt i zapis licznika rewizji w JEDNEJ transakcji (bez gubienia przyrostów przy równoległych zapisach).
+async function updateRevision(compute) {
+  const db = await openDB();
+  const tx = db.transaction('settings', 'readwrite');
+  const store = tx.objectStore('settings');
+  const row = await reqToPromise(store.get('local_revision'));
+  const current = Number(row && row.value) || 0;
+  store.put({ key: 'local_revision', value: compute(current) });
+  await txDone(tx);
+}
+
 function iterateCursor(indexOrStore, range, onItem) {
   return new Promise((resolve, reject) => {
     const req = indexOrStore.openCursor(range);
@@ -143,12 +155,7 @@ export const DB = {
     });
   },
 
-  async getRawSetting(key, defaultValue = null) {
-    const db = await openDB();
-    const tx = db.transaction('settings', 'readonly');
-    const row = await reqToPromise(tx.objectStore('settings').get(key));
-    return row ? row.value : defaultValue;
-  },
+ 
 
   async saveRawSetting(key, value) {
     return withStore('settings', 'readwrite', (store) => {
@@ -157,29 +164,14 @@ export const DB = {
   },
 
   async markDirty() {
-    const cur = Number(await this.getRawSetting('local_revision', 0)) || 0;
-    await this.saveRawSetting('local_revision', cur + 1);
+    await updateRevision((cur) => cur + 1);
   },
 
   async commitRevision(rev) {
-    const cur = Number(await this.getRawSetting('local_revision', 0)) || 0;
-    await this.saveRawSetting('local_revision', Math.max(cur, Number(rev) || 0));
+    await updateRevision((cur) => Math.max(cur, Number(rev) || 0));
   },
 
   // === TRANSAKCJE (DZIENNIK PRAC) ===
-  async getAllTransactions() {
-    const db = await openDB();
-    const tx = db.transaction('transactions', 'readonly');
-    return reqToPromise(tx.objectStore('transactions').getAll());
-  },
-
-  async getTransactionsInRange(startDate, endDate) {
-    const db = await openDB();
-    const tx = db.transaction('transactions', 'readonly');
-    const idx = tx.objectStore('transactions').index('date');
-    const range = IDBKeyRange.bound(startDate, endDate);
-    return reqToPromise(idx.getAll(range));
-  },
 
   async getEntriesForDate(dateStr) {
     const db = await openDB();
@@ -224,10 +216,7 @@ export const DB = {
       category
     };
     const putReq = store.put(updated);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return putReq.result;
   },
@@ -287,35 +276,6 @@ export const DB = {
       cost += Number(r.cost) || 0;
     });
     return { revenue: rev, cost };
-  },
-
-  async getYearlyReport(year) {
-    const yStr = String(year);
-    const db = await openDB();
-    const tx = db.transaction('transactions', 'readonly');
-    const idx = tx.objectStore('transactions').index('date');
-    const range = IDBKeyRange.bound(`${yStr}-00-00`, `${yStr}-99-99`);
-
-    const monthlyInc = new Array(12).fill(0);
-    const monthlyCst = new Array(12).fill(0);
-
-    await iterateCursor(idx, range, (r) => {
-      if (!r.date || r.date.length < 7) return;
-      const monthIdx = parseInt(r.date.slice(5, 7), 10) - 1;
-      if (monthIdx >= 0 && monthIdx < 12) {
-        monthlyInc[monthIdx] += Number(r.revenue) || 0;
-        monthlyCst[monthIdx] += Number(r.cost) || 0;
-      }
-    });
-
-    const report = [];
-    for (let m = 0; m < 12; m++) {
-      const monthLabel = `${yStr}-${String(m + 1).padStart(2, '0')}`;
-      const revenue = monthlyInc[m];
-      const cost = monthlyCst[m];
-      report.push({ month: monthLabel, revenue, cost, profit: revenue - cost });
-    }
-    return report;
   },
 
   async getEventTypesByDate(rangePrefix = null) {
@@ -440,10 +400,7 @@ export const DB = {
       description: visit.description || ''
     };
     const putReq = store.put(updated);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return putReq.result;
   },
@@ -480,10 +437,7 @@ export const DB = {
       const db = await openDB();
       const tx = db.transaction('day_checklists', 'readwrite');
       tx.objectStore('day_checklists').delete(String(date));
-      await new Promise((resolve, reject) => {
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-      });
+      await txDone(tx);
       await this.markDirty();
       return;
     }
@@ -504,7 +458,6 @@ export const DB = {
   },
 
   async addNote(note) {
-    const existing = await this.getAllNotes();
     const record = {
       created_at: note.created_at || new Date().toISOString(),
       order: 0,
@@ -516,15 +469,20 @@ export const DB = {
       photos: Array.isArray(note.photos) ? note.photos : [],
       checklist: Array.isArray(note.checklist) ? note.checklist.map((item, index) => ({ id: item.id || `note-task-${Date.now()}-${index}`, text: String(item.text || '').trim(), done: Boolean(item.done), order: index })).filter((item) => item.text) : []
     };
-    const newId = await withStore('notes', 'readwrite', (store) => {
-      const request = store.add(record);
-      existing.forEach((n, idx) => {
-        n.order = idx + 1;
-        store.put(n);
-      });
-      return request;
+    // Odczyt istniejących notatek, dodanie nowej i przenumerowanie `order` w jednej transakcji.
+    const db = await openDB();
+    const tx = db.transaction('notes', 'readwrite');
+    const store = tx.objectStore('notes');
+    const existing = await reqToPromise(store.getAll());
+    existing.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || b.id - a.id);
+    const addReq = store.add(record);
+    existing.forEach((n, idx) => {
+      n.order = idx + 1;
+      store.put(n);
     });
-    return newId;
+    await txDone(tx);
+    await this.markDirty();
+    return addReq.result;
   },
 
   async updateNote(id, note) {
@@ -544,10 +502,7 @@ export const DB = {
       checklist: note.checklist !== undefined ? (Array.isArray(note.checklist) ? note.checklist.map((item, index) => ({ id: item.id || `note-task-${Date.now()}-${index}`, text: String(item.text || '').trim(), done: Boolean(item.done), order: index })).filter((item) => item.text) : []) : (existing.checklist || [])
     };
     const putReq = store.put(updated);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return putReq.result;
   },
@@ -606,10 +561,7 @@ export const DB = {
       image_data: item.image_data !== undefined ? item.image_data : existing.image_data
     };
     const putReq = store.put(updated);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return putReq.result;
   },
@@ -631,10 +583,7 @@ export const DB = {
         store.put(item);
       }
     }
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
   },
 
@@ -672,10 +621,7 @@ async copyInventoryYear(fromYear, toYear) {
       store.add(record);
     }
 
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return srcItems.length;
   },
@@ -721,10 +667,7 @@ async copyInventoryYear(fromYear, toYear) {
       image_data: asset.image_data !== undefined ? asset.image_data : existing.image_data
     };
     const putReq = store.put(updated);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return putReq.result;
   },
@@ -746,10 +689,7 @@ async copyInventoryYear(fromYear, toYear) {
         store.put(item);
       }
     }
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
   },
 
@@ -802,10 +742,7 @@ async copyInventoryYear(fromYear, toYear) {
       notes: item.notes || ''
     };
     const putReq = store.put(updated);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return putReq.result;
   },
@@ -833,10 +770,7 @@ async copyInventoryYear(fromYear, toYear) {
         store.put(item);
       }
     }
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
   },
 
@@ -872,10 +806,7 @@ async copyInventoryYear(fromYear, toYear) {
       total_value: Number(totalValue) || 0
     };
     const putReq = store.put(updated);
-    await new Promise((resolve, reject) => {
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-    });
+    await txDone(tx);
     await this.markDirty();
     return putReq.result;
   },
@@ -893,11 +824,17 @@ async copyInventoryYear(fromYear, toYear) {
       'transactions', 'inventory', 'fixed_assets', 'settings',
       'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
     ];
-    const rows = {};
-    for (let i = 0; i < names.length; i++) {
-      rows[names[i]] = await reqToPromise(db.transaction(names[i], 'readonly').objectStore(names[i]).getAll());
-      if (typeof onProgress === 'function') onProgress(8 + Math.round(((i + 1) / names.length) * 52), `Odczytywanie tabeli: ${names[i]}…`);
-    }
+    // Wszystkie tabele czytane w jednej transakcji = spójny snapshot nawet przy zapisach w tle.
+    const tx = db.transaction(names, 'readonly');
+    let readCount = 0;
+    const rowList = await Promise.all(names.map((name) =>
+      reqToPromise(tx.objectStore(name).getAll()).then((data) => {
+        readCount++;
+        if (typeof onProgress === 'function') onProgress(8 + Math.round((readCount / names.length) * 52), `Odczytywanie tabeli: ${name}…`);
+        return data;
+      })
+    ));
+    const rows = Object.fromEntries(names.map((name, i) => [name, rowList[i]]));
     const {
       transactions, inventory, fixed_assets, settings,
       visits, notes, valuation_items, valuation_archive, day_checklists
@@ -907,10 +844,10 @@ async copyInventoryYear(fromYear, toYear) {
       (s) => !['syncthing_dir_handle', 'local_revision'].includes(s.key)
     );
 
-    const prevRev = Number(await this.getRawSetting('local_revision', 0)) || 0;
-    const nextRev = prevRev + 1;
-
-    try { await this.commitRevision(nextRev); } catch (_) {}
+    // Rewizja jest zatwierdzana dopiero PO udanym zapisie pliku (DB.commitRevision w wywołującym),
+    // więc nieudany zapis nie podbija lokalnej rewizji.
+    const localRevRow = settings.find((s) => s.key === 'local_revision');
+    const nextRev = (Number(localRevRow && localRevRow.value) || 0) + 1;
 
     return {
       app: 'Moje Biuro PWA',
@@ -947,21 +884,47 @@ async copyInventoryYear(fromYear, toYear) {
       throw err;
     }
 
-    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
-    const db = await openDB();
     const stores = [
       'transactions', 'inventory', 'fixed_assets', 'settings',
       'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'
     ];
-    const tx = db.transaction(stores, 'readwrite');
+    // Starsze kopie mogą nie mieć tych tabel — wtedy nie czyścimy lokalnych danych.
+    const optionalStores = ['fixed_assets', 'day_checklists'];
 
-    const totalRows = stores.reduce((sum, name) => sum + ((snapshot[name] || []).length), 0);
-    let restoredRows = 0;
+    // Walidacja PRZED jakąkolwiek zmianą lokalnej bazy.
     for (const sName of stores) {
-      const store = tx.objectStore(sName);
-      store.clear();
-      const rows = snapshot[sName] || [];
-      if (Array.isArray(rows)) {
+      const rows = snapshot[sName];
+      if (rows === undefined && optionalStores.includes(sName)) continue;
+      if (!Array.isArray(rows)) {
+        throw new Error(`Tabela „${sName}” w pliku jest nieprawidłowa. Nie zmieniono lokalnych danych.`);
+      }
+      for (const row of rows) {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) {
+          throw new Error(`Tabela „${sName}” zawiera nieprawidłowy wiersz. Nie zmieniono lokalnych danych.`);
+        }
+        if (sName === 'settings' && (typeof row.key !== 'string' || !row.key)) {
+          throw new Error('Tabela „settings” zawiera wiersz bez klucza. Nie zmieniono lokalnych danych.');
+        }
+        if (sName === 'day_checklists' && (typeof row.date !== 'string' || !row.date)) {
+          throw new Error('Tabela „day_checklists” zawiera wiersz bez daty. Nie zmieniono lokalnych danych.');
+        }
+      }
+    }
+
+    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
+    const db = await openDB();
+    const tx = db.transaction(stores, 'readwrite');
+    const done = txDone(tx);
+    done.catch(() => {});
+
+    try {
+      const totalRows = stores.reduce((sum, name) => sum + (Array.isArray(snapshot[name]) ? snapshot[name].length : 0), 0);
+      let restoredRows = 0;
+      for (const sName of stores) {
+        const rows = snapshot[sName];
+        if (!Array.isArray(rows)) continue;
+        const store = tx.objectStore(sName);
+        store.clear();
         for (const row of rows) {
           if (!(sName === 'settings' && ['syncthing_dir_handle', 'local_revision'].includes(row.key))) store.put(row);
           restoredRows++;
@@ -970,19 +933,20 @@ async copyInventoryYear(fromYear, toYear) {
           }
         }
       }
-    }
-    if (typeof onProgress === 'function') onProgress(68, 'Kończenie zapisu bazy…');
+      if (typeof onProgress === 'function') onProgress(68, 'Kończenie zapisu bazy…');
 
-    const settingsStore = tx.objectStore('settings');
-    if (dirHandle) {
-      settingsStore.put({ key: 'syncthing_dir_handle', value: dirHandle });
+      const settingsStore = tx.objectStore('settings');
+      if (dirHandle) {
+        settingsStore.put({ key: 'syncthing_dir_handle', value: dirHandle });
+      }
+      settingsStore.put({ key: 'local_revision', value: Math.max(localRev, fileRev) });
+    } catch (err) {
+      // Wyjątek w trakcie zapisu = wycofanie całej transakcji (bez częściowego przywrócenia).
+      try { tx.abort(); } catch (_) {}
+      throw err;
     }
-    settingsStore.put({ key: 'local_revision', value: Math.max(localRev, fileRev) });
 
-    return new Promise((resolve, reject) => {
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    return done;
   },
 
   async hasLocalData() {

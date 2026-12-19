@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moje-biuro-pwa-v4.3.15';
+const CACHE_NAME = 'moje-biuro-pwa-v4.3.17';
 const ASSETS = [
   './', './index.html', './styles.css', './crypto.js', './db.js',
   './app.js', './manifest.json', './icon.svg'
@@ -32,7 +32,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith((async () => {
-    const cached = await caches.match(event.request);
+    const cached = await caches.match(event.request, { ignoreSearch: event.request.mode === 'navigate' });
     if (cached) return cached;
     try {
       return await fetch(event.request);

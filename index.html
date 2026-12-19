@@ -14,17 +14,17 @@
   <div class="modal-backdrop open" id="auth-modal" style="background: rgba(24, 34, 45, 0.94); z-index: 999;">
     <div class="modal-card" style="max-width: 460px;">
       <h2 style="text-align:center;">🔐 Moje Biuro — Odblokuj bazę</h2>
-      <p id="auth-folder-status" style="font-size: 13px; color: #555; text-align:center;">
+      <p id="auth-folder-status" style="font-size:calc(13px * var(--app-font-scale, 1)); color: #555; text-align:center;">
         Sprawdzanie folderu Syncthing...
       </p>
 
       <div id="auth-resume-panel" style="display:none; border:1px solid #27ae60; border-radius:10px; padding:12px; background:rgba(39,174,96,.08);">
         <strong>🟢 Znaleziono poprzednią sesję lokalną</strong>
-        <p style="font-size:13px; margin:6px 0 10px;">Możesz kontynuować pracę z danymi zachowanymi w IndexedDB. Nie trzeba ponownie wczytywać pliku.</p>
+        <p style="font-size:calc(13px * var(--app-font-scale, 1)); margin:6px 0 10px;">Możesz kontynuować pracę z danymi zachowanymi w IndexedDB. Nie trzeba ponownie wczytywać pliku.</p>
         <button type="button" class="btn btn-success" id="btn-auth-resume" style="width:100%;">▶ Kontynuuj ostatnią sesję</button>
       </div>
 
-      <div style="font-size:13px; font-weight:700; text-align:center;">— albo wczytaj bazę z pliku —</div>
+      <div style="font-size:calc(13px * var(--app-font-scale, 1)); font-weight:700; text-align:center;">— albo wczytaj bazę z pliku —</div>
 
       <div class="row-gap" style="justify-content:center;">
         <button type="button" class="btn btn-neutral btn-sm" id="btn-auth-grant" style="display:none;">
@@ -36,20 +36,20 @@
       </div>
 
       <div style="display:flex; flex-direction:column; gap:6px;">
-        <label style="font-size:13px; font-weight:700;">Plik bazy danych w folderze:</label>
+        <label style="font-size:calc(13px * var(--app-font-scale, 1)); font-weight:700;">Plik bazy danych w folderze:</label>
         <input type="text" id="auth-db-filename" value="moje_biuro_db.enc.json" />
       </div>
 
       <div style="display:flex; flex-direction:column; gap:6px;">
-        <label style="font-size:13px; font-weight:700;">Hasło główne:</label>
+        <label style="font-size:calc(13px * var(--app-font-scale, 1)); font-weight:700;">Hasło główne:</label>
         <input type="password" id="auth-password" placeholder="Wpisz hasło..." autocomplete="current-password" />
       </div>
 
-      <button type="button" class="btn btn-success" id="btn-auth-unlock" style="padding:11px; font-size:15px;">
+      <button type="button" class="btn btn-success" id="btn-auth-unlock" style="padding:11px; font-size:calc(15px * var(--app-font-scale, 1));">
         🔓 Odszyfruj i otwórz
       </button>
 
-      <details style="margin-top:6px; font-size:12.5px; color:#555;">
+      <details style="margin-top:6px; font-size:calc(12.5px * var(--app-font-scale, 1)); color:#555;">
         <summary style="cursor:pointer; font-weight:600;">Opcje awaryjne / Pierwsze uruchomienie</summary>
         <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
           <div>
@@ -160,7 +160,7 @@
 
           <div class="panel-card journal-entries-panel">
             <div class="row-gap" style="justify-content: space-between;">
-              <h2 id="selected-date-title" style="font-size: 18px;">Wpisy z dnia: 2026-12-10</h2>
+              <h2 id="selected-date-title" style="font-size:calc(18px * var(--app-font-scale, 1));">Wpisy z dnia: 2026-12-10</h2>
               <div class="row-gap">
                 <input type="text" id="dziennik-search" placeholder="🔍 Szukaj po adresie / opisie..." style="min-width: 220px;" />
                 <button class="btn btn-neutral btn-sm" id="btn-clear-search">Wyczyść</button>
@@ -190,12 +190,12 @@
               </div>
               <div class="summary-box" id="entries-summary-box">
                 <div>
-                  <div style="font-size: 12px; color: #7f8c8d; font-weight: 700;">Suma dnia:</div>
-                  <div id="day-total-label" style="font-size: 18px; font-weight: 700; color: #2980b9;">0.00 zł</div>
+                  <div style="font-size:calc(12px * var(--app-font-scale, 1)); color: #7f8c8d; font-weight: 700;">Suma dnia:</div>
+                  <div id="day-total-label" style="font-size:calc(18px * var(--app-font-scale, 1)); font-weight: 700; color: #2980b9;">0.00 zł</div>
                 </div>
                 <div>
-                  <div style="font-size: 12px; color: #7f8c8d; font-weight: 700;">Suma miesiąca:</div>
-                  <div id="month-total-label" style="font-size: 20px; font-weight: 700; color: #27ae60;">0.00 zł</div>
+                  <div style="font-size:calc(12px * var(--app-font-scale, 1)); color: #7f8c8d; font-weight: 700;">Suma miesiąca:</div>
+                  <div id="month-total-label" style="font-size:calc(20px * var(--app-font-scale, 1)); font-weight: 700; color: #27ae60;">0.00 zł</div>
                 </div>
               </div>
             </div>
@@ -342,7 +342,7 @@
 
           <div class="panel-card visits-day-panel">
             <div class="row-gap" style="justify-content: space-between;">
-              <h2 id="visit-selected-day-title" style="font-size: 18px; color: #e67e22;">2026-12-10</h2>
+              <h2 id="visit-selected-day-title" style="font-size:calc(18px * var(--app-font-scale, 1)); color: #e67e22;">2026-12-10</h2>
               <div class="row-gap">
                 <button class="btn btn-neutral btn-sm" id="btn-visit-today" hidden>📅 Dziś</button>
                 <input type="search" id="visit-global-search" placeholder="🔍 Szukaj wizyt i notatek..." style="min-width: 210px;" />
@@ -455,11 +455,11 @@
           <div id="wycena-creator-panel" style="display:flex; flex-direction:column; gap:12px; flex:1; overflow:auto;">
             <div style="display:grid; grid-template-columns: 1fr auto; gap:12px; align-items:start;">
               <div class="panel-card" style="padding:10px;">
-                <strong style="font-size:13px;">Dane Odbiorcy (Klient)</strong>
+                <strong style="font-size:calc(13px * var(--app-font-scale, 1));">Dane Odbiorcy (Klient)</strong>
                 <textarea id="wycena-client" rows="3" placeholder="Nazwa, Adres, NIP..."></textarea>
               </div>
               <div class="panel-card" style="padding:10px;">
-                <strong style="font-size:13px;">Generowanie</strong>
+                <strong style="font-size:calc(13px * var(--app-font-scale, 1));">Generowanie</strong>
                 <button type="button" class="btn btn-primary btn-sm" id="btn-wycena-pdf">🖨️ Drukuj / PDF</button>
                 <button type="button" class="btn btn-purple btn-sm" id="btn-wycena-archive">💾 Zapisz do Archiwum</button>
               </div>
@@ -495,7 +495,7 @@
               <div id="wycena-sum-brutto" style="font-weight:700; color:#4072a3;">WARTOŚĆ OFERTY (BRUTTO): 0.00 zł</div>
               <div id="wycena-sum-tax" style="font-weight:700; color:#e74c3c;">PODATEK: 0.00 zł</div>
               <div id="wycena-sum-health" style="font-weight:700; color:#c0392b;">SKŁADKA ZDROWOTNA: 0.00 zł</div>
-              <div id="wycena-sum-net" style="font-weight:700; color:#27ae60; font-size:16px;">ZYSK: 0.00 zł</div>
+              <div id="wycena-sum-net" style="font-weight:700; color:#27ae60; font-size:calc(16px * var(--app-font-scale, 1));">ZYSK: 0.00 zł</div>
             </div>
           </div>
 
@@ -543,11 +543,11 @@
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px;">
           <div class="panel-card">
             <h3>🔐 Zaszyfrowana kopia zapasowa &amp; Syncthing</h3>
-            <p style="font-size: 13px; color: #555; line-height: 1.5;">
+            <p style="font-size:calc(13px * var(--app-font-scale, 1)); color: #555; line-height: 1.5;">
               Cała baza danych (Dziennik, Wizyty, Remanent, Wyceny, Notatki, Ustawienia) jest szyfrowana lokalnie w przeglądarce
               (<strong>AES-256-GCM + PBKDF2-SHA256</strong>). Możesz też podłączyć folder lokalny (np. Syncthing).
             </p>
-            <label style="font-size: 13px; font-weight: 700;">Hasło szyfrowania kopii:</label>
+            <label style="font-size:calc(13px * var(--app-font-scale, 1)); font-weight: 700;">Hasło szyfrowania kopii:</label>
             <input type="password" id="backup-password" placeholder="Wpisz hasło do szyfrowania..." />
             <div class="row-gap">
               <button class="btn btn-success" id="btn-export-encrypted">⬇️ Eksportuj zaszyfrowaną kopię</button>
@@ -556,8 +556,8 @@
 
             <hr style="border: none; border-top: 1px solid #e5e8e8; margin: 6px 0;" />
 
-            <h4 style="font-size: 14px;">Odtworzenie bazy z pliku kopii</h4>
-            <p style="font-size: 12px; color: #c0392b;">
+            <h4 style="font-size:calc(14px * var(--app-font-scale, 1));">Odtworzenie bazy z pliku kopii</h4>
+            <p style="font-size:calc(12px * var(--app-font-scale, 1)); color: #c0392b;">
               Uwaga: wczytanie pliku kopii zastąpi obecne dane w przeglądarce!
             </p>
             <input type="file" id="restore-file-input" accept=".json,.enc" />
@@ -573,7 +573,7 @@
             <p class="settings-help">
               Podgląd miejsca zajmowanego przez bazę w pamięci urządzenia (szczególnie przez załączone zdjęcia).
             </p>
-            <div id="db-size-summary" style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+            <div id="db-size-summary" style="display:flex; flex-direction:column; gap:8px; font-size:calc(13px * var(--app-font-scale, 1));">
               <div style="color:#7f8c8d;">Kliknij zakładkę lub „Odśwież”, aby obliczyć rozmiar…</div>
             </div>
           </div>
@@ -634,7 +634,7 @@
       </div>
 
       <div>
-        <div style="font-size: 13px; font-weight: 700; margin-bottom: 4px;">
+        <div style="font-size:calc(13px * var(--app-font-scale, 1)); font-weight: 700; margin-bottom: 4px;">
           Opis:
         </div>
         <div class="editor-toolbar">

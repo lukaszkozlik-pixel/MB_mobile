@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.15';
+const APP_VERSION = '4.3.17';
 
 function showDatabaseProgress(title, message = 'Przygotowywanie…', percent = 2) {
   const overlay = document.getElementById('database-progress-overlay');
@@ -66,6 +66,12 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+// Zdjęcia trafiają do atrybutu src w szablonach HTML — przepuszczamy wyłącznie data:image base64.
+function safeImageSrc(value) {
+  const v = String(value || '');
+  return /^data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+\/=]*$/i.test(v) ? v : '';
 }
 
 // Dwuklik myszy i dwa szybkie dotknięcia w PWA.
@@ -1376,7 +1382,7 @@ function buildVisitChip(v) {
     <div class="visit-chip ${isPriv ? 'prywatny' : ''} ${isHi ? 'highlighted' : ''}" data-visit-id="${v.id}">
       ${timeLabel ? `<strong>🕒 ${escapeHtml(timeLabel)}</strong> ` : ''}
       <span>${escapeHtml(v.address || 'Brak adresu')}</span>
-      ${v.description ? `<div style="color:#555; font-size:11.5px; margin-top:2px;">${escapeHtml(v.description)}</div>` : ''}
+      ${v.description ? `<div style="color:#555; font-size:calc(11.5px * var(--app-font-scale, 1)); margin-top:2px;">${escapeHtml(v.description)}</div>` : ''}
     </div>
   `;
 }
@@ -1400,8 +1406,8 @@ function buildVisitPopover(v) {
         </strong>
         <button type="button" class="btn btn-neutral btn-sm btn-close-pop">✕</button>
       </div>
-      <div style="font-size:13px; margin-bottom:4px;">📞 ${phoneLink}</div>
-      ${v.description ? `<div style="font-size:13px; color:#444; white-space:pre-wrap; margin-bottom:8px;">${escapeHtml(v.description)}</div>` : ''}
+      <div style="font-size:calc(13px * var(--app-font-scale, 1)); margin-bottom:4px;">📞 ${phoneLink}</div>
+      ${v.description ? `<div style="font-size:calc(13px * var(--app-font-scale, 1)); color:#444; white-space:pre-wrap; margin-bottom:8px;">${escapeHtml(v.description)}</div>` : ''}
       <div class="row-gap">
         <button type="button" class="btn btn-warning btn-sm btn-edit-visit" data-id="${v.id}">✏️ Edytuj</button>
         <button type="button" class="btn btn-teal btn-sm btn-copy-visit" data-id="${v.id}">📋 Kopiuj</button>
@@ -1450,7 +1456,7 @@ async function refreshWizyty() {
   const alldayZone = document.getElementById('visit-allday-zone');
   const allDayList = dayVisits.filter((v) => v.all_day);
   if (allDayList.length > 0) {
-    alldayZone.innerHTML = `<strong style="font-size:12px; color:#e67e22;">📅 Cały dzień:</strong>` +
+    alldayZone.innerHTML = `<strong style="font-size:calc(12px * var(--app-font-scale, 1)); color:#e67e22;">📅 Cały dzień:</strong>` +
       allDayList.map((v) => buildVisitChip(v) + (expandedVisitId === v.id ? buildVisitPopover(v) : '')).join('');
   } else {
     alldayZone.innerHTML = '';
@@ -1612,7 +1618,7 @@ async function openDayChecklist(date) {
   checklistDraft = existing && Array.isArray(existing.items)
     ? existing.items.map((item) => ({ ...item }))
     : [];
-  const savedChecklistDraft = await DB.getRawSetting('active_checklist_draft', null);
+  const savedChecklistDraft = await DB.getSetting('active_checklist_draft', null);
   if (savedChecklistDraft && savedChecklistDraft.date === date && Array.isArray(savedChecklistDraft.items)) {
     checklistDraft = savedChecklistDraft.items.map((item) => ({ ...item }));
   }
@@ -1759,13 +1765,13 @@ document.getElementById('visit-global-search').addEventListener('input', async (
 
   panel.style.display = 'flex';
   if (!vHits.length && !nHits.length) {
-    panel.innerHTML = '<div style="font-size:12px; color:#7f8c8d;">Brak wyników.</div>';
+    panel.innerHTML = '<div style="font-size:calc(12px * var(--app-font-scale, 1)); color:#7f8c8d;">Brak wyników.</div>';
     return;
   }
 
   let html = '';
   if (vHits.length) {
-    html += `<div style="font-size:11px; font-weight:700; color:#e67e22;">📅 Wizyty (${vHits.length})</div>`;
+    html += `<div style="font-size:calc(11px * var(--app-font-scale, 1)); font-weight:700; color:#e67e22;">📅 Wizyty (${vHits.length})</div>`;
     vHits.forEach((v) => {
       html += `<button type="button" class="btn btn-neutral btn-sm" style="justify-content:flex-start; text-align:left;" data-jump-visit="${v.id}" data-jump-date="${v.date}">
         ${escapeHtml(v.date)} ${escapeHtml(v.time || 'Cały dzień')} · ${escapeHtml(v.address || 'Brak adresu')}
@@ -1773,7 +1779,7 @@ document.getElementById('visit-global-search').addEventListener('input', async (
     });
   }
   if (nHits.length) {
-    html += `<div style="font-size:11px; font-weight:700; color:#2980b9; margin-top:4px;">🗒️ Notatki (${nHits.length})</div>`;
+    html += `<div style="font-size:calc(11px * var(--app-font-scale, 1)); font-weight:700; color:#2980b9; margin-top:4px;">🗒️ Notatki (${nHits.length})</div>`;
     nHits.forEach((n) => {
       html += `<button type="button" class="btn btn-neutral btn-sm" style="justify-content:flex-start; text-align:left;" data-jump-note="${n.id}">
         ${escapeHtml(n.title)} — ${escapeHtml((n.content || '').slice(0, 45))}
@@ -1856,7 +1862,7 @@ async function loadRemanent() {
     else if (qty <= threshold) tr.classList.add('low-stock');
 
     const diffColor = diff > 0 ? '#27ae60' : diff < 0 ? '#e74c3c' : '#2c3e50';
-    const imgTag = item.image_data ? `<img src="${item.image_data}" class="thumb-img" alt="" />` : '';
+    const imgTag = safeImageSrc(item.image_data) ? `<img src="${safeImageSrc(item.image_data)}" class="thumb-img" alt="" />` : '';
 
     tr.innerHTML = `
       <td>${displayedLp}</td>
@@ -2080,8 +2086,8 @@ async function loadFixedAssets() {
 
     displayedLp += 1;
     const cond = FA_CONDITION_META[asset.condition] || FA_CONDITION_META['używany'];
-    const imgTag = asset.image_data ? `<img src="${asset.image_data}" class="thumb-img" alt="" />` : '';
-    const notesTag = asset.notes ? `<div style="font-size:11.5px; color:#666;">${escapeHtml(asset.notes)}</div>` : '';
+    const imgTag = safeImageSrc(asset.image_data) ? `<img src="${safeImageSrc(asset.image_data)}" class="thumb-img" alt="" />` : '';
+    const notesTag = asset.notes ? `<div style="font-size:calc(11.5px * var(--app-font-scale, 1)); color:#666;">${escapeHtml(asset.notes)}</div>` : '';
 
     const tr = document.createElement('tr');
     tr.dataset.id = asset.id;
@@ -3049,9 +3055,9 @@ async function loadNotes() {
         </div>
         <small style="color:#7f8c8d;">${escapeHtml((n.created_at || '').slice(0, 16).replace('T', ' '))}</small>
       </div>
-      <div style="white-space:pre-wrap; font-size:13.5px; margin-bottom:8px;">${escapeHtml(n.content)}</div>
+      <div style="white-space:pre-wrap; font-size:calc(13.5px * var(--app-font-scale, 1)); margin-bottom:8px;">${escapeHtml(n.content)}</div>
       ${checklist.length ? `<div class="note-checklist-card"><div class="note-checklist-heading"><strong>☑ Checklista</strong><small>${checklistDone} z ${checklist.length} wykonanych</small></div>${[...checklist.filter((item) => !item.done), ...checklist.filter((item) => item.done)].map((item) => `<label class="note-checklist-card-item ${item.done ? 'is-done' : ''}"><input type="checkbox" class="note-checklist-card-toggle" data-task-id="${escapeHtml(item.id || '')}" ${item.done ? 'checked' : ''}><span>${escapeHtml(item.text)}</span></label>`).join('')}</div>` : ''}
-      ${photos.length ? `<div class="note-gallery" aria-label="Zdjęcia w notatce">${photos.map((p, i) => `<button type="button" class="note-gallery-item" data-photo-index="${i}" aria-label="Otwórz zdjęcie ${i + 1}"><img src="${p.dataUrl}" alt="${escapeHtml(p.name)}" loading="lazy"></button>`).join('')}</div>` : ''}
+      ${photos.length ? `<div class="note-gallery" aria-label="Zdjęcia w notatce">${photos.map((p, i) => `<button type="button" class="note-gallery-item" data-photo-index="${i}" aria-label="Otwórz zdjęcie ${i + 1}"><img src="${escapeHtml(safeImageSrc(p.dataUrl))}" alt="${escapeHtml(p.name)}" loading="lazy"></button>`).join('')}</div>` : ''}
       <div class="row-gap">
         <button type="button" class="btn btn-neutral btn-sm btn-pin-note">${n.pinned ? '📌 Odepnij' : '📌 Przypnij'}</button>
         <button type="button" class="btn btn-neutral btn-sm btn-edit-note">Edytuj</button>
@@ -3091,7 +3097,7 @@ async function updateAuthFolderUI() {
   const grantBtn = document.getElementById('btn-auth-grant');
   if (!statusEl || !grantBtn) return;
 
-  const localRev = Number(await DB.getRawSetting('local_revision', 0)) || 0;
+  const localRev = Number(await DB.getSetting('local_revision', 0)) || 0;
   const dirtyNote = localRev > 0
     ? `<br/><span style="color:#d35400; font-weight:600;">⚠️ Lokalny licznik zmian (#${localRev}) — upewnij się, że otwierasz aktualny plik.</span>`
     : '';
@@ -3209,7 +3215,7 @@ window.addEventListener('beforeunload', (event) => {
 
 async function restoreOpenFormDraft() {
   let draft = null;
-  try { draft = await DB.getRawSetting(FORM_DRAFT_SETTING, null); } catch (_) {}
+  try { draft = await DB.getSetting(FORM_DRAFT_SETTING, null); } catch (_) {}
   let restoredForm = false;
   if (draft && DRAFTABLE_MODAL_IDS.includes(draft.modalId) && draft.fields) {
     const modal = document.getElementById(draft.modalId);
@@ -3247,7 +3253,7 @@ async function restoreOpenFormDraft() {
 
   if (!restoredForm) {
     try {
-      const checklist = await DB.getRawSetting('active_checklist_draft', null);
+      const checklist = await DB.getSetting('active_checklist_draft', null);
       if (checklist && checklist.date && Array.isArray(checklist.items)) {
         await openDayChecklist(checklist.date);
       }
@@ -3265,7 +3271,7 @@ const draftModalObserver = new MutationObserver((mutations) => {
     const token = (Number(modal.dataset.draftStateToken) || 0) + 1;
     modal.dataset.draftStateToken = String(token);
     if (!modal.classList.contains('open')) {
-      DB.getRawSetting(FORM_DRAFT_SETTING, null).then((draft) => {
+      DB.getSetting(FORM_DRAFT_SETTING, null).then((draft) => {
         if (!modal.classList.contains('open') && Number(modal.dataset.draftStateToken) === token && draft && draft.modalId === modal.id) {
           return DB.saveRawSetting(FORM_DRAFT_SETTING, null);
         }
@@ -3435,10 +3441,25 @@ async function writeEncryptedDatabaseToDisk(password, customFilename = null) {
       await w.write(encryptedText);
       await w.close();
 
+      // Weryfikacja: odczyt zapisanego pliku, odszyfrowanie i porównanie rewizji.
+      // Dopiero po tym lokalna baza może zostać bezpiecznie wyczyszczona.
+      updateDatabaseProgress(94, 'Weryfikowanie zapisanego pliku…');
+      let verified = null;
+      try {
+        const savedText = await (await fh.getFile()).text();
+        verified = await decryptBackupFileText(savedText, password);
+      } catch (verifyErr) {
+        throw new Error('Nie udało się zweryfikować zapisanego pliku (' + verifyErr.message + '). Lokalna baza NIE została wyczyszczona.');
+      }
+      if (!verified || verified.revision !== snapshot.revision) {
+        throw new Error('Zapisany plik nie zgadza się z bieżącym stanem bazy. Lokalna baza NIE została wyczyszczona.');
+      }
+
       await DB.commitRevision(snapshot.revision);
       updateDatabaseProgress(100, 'Baza została zapisana.');
       return 'folder';
     }
+    updateDatabaseProgress(90, 'Brak zgody na zapis do folderu — przygotowuję plik do pobrania…');
   }
 
   const blob = new Blob([encryptedText], { type: 'application/json' });
@@ -3470,7 +3491,7 @@ async function performLogoutAndSave(pass) {
     try { localStorage.removeItem(ACTIVE_SESSION_KEY); } catch (_) {}
     sessionActiveInMemory = false;
     sessionPassword = null;
-    syncthingDirHandle = await DB.getRawSetting('syncthing_dir_handle', null);
+    syncthingDirHandle = await DB.getSetting('syncthing_dir_handle', null);
 
     document.getElementById('entries-table-body').innerHTML = '';
     document.getElementById('notes-list').innerHTML = '';
@@ -3645,22 +3666,22 @@ async function refreshDatabaseSizeUI() {
     const stats = await DB.getDatabaseStats();
     const photoPct = stats.totalBytes > 0 ? Math.min(100, (stats.photoBytes / stats.totalBytes) * 100) : 0;
     const warningHtml = stats.totalBytes > 40 * 1024 * 1024
-      ? `<div style="color:#c0392b; font-weight:700; font-size:12px;">⚠️ Baza przekracza 40 MB — eksport i szyfrowanie na telefonie mogą zająć kilka sekund.</div>`
+      ? `<div style="color:#c0392b; font-weight:700; font-size:calc(12px * var(--app-font-scale, 1));">⚠️ Baza przekracza 40 MB — eksport i szyfrowanie na telefonie mogą zająć kilka sekund.</div>`
       : '';
 
     const browserInfo = stats.browserUsageBytes !== null
-      ? `<div style="font-size:12px; color:#7f8c8d;">Zajętość pamięci przeglądarki (z cache PWA): <strong>${formatBytes(stats.browserUsageBytes)}</strong></div>`
+      ? `<div style="font-size:calc(12px * var(--app-font-scale, 1)); color:#7f8c8d;">Zajętość pamięci przeglądarki (z cache PWA): <strong>${formatBytes(stats.browserUsageBytes)}</strong></div>`
       : '';
 
     box.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:baseline;">
         <span>Rozmiar danych bazy:</span>
-        <strong style="font-size:18px;">${formatBytes(stats.totalBytes)}</strong>
+        <strong style="font-size:calc(18px * var(--app-font-scale, 1));">${formatBytes(stats.totalBytes)}</strong>
       </div>
       <div style="height:10px; background:#ecf0f1; border-radius:999px; overflow:hidden;">
         <div style="height:100%; width:${photoPct.toFixed(1)}%; background:#e67e22;"></div>
       </div>
-      <div style="display:flex; justify-content:space-between; font-size:12px; color:#555;">
+      <div style="display:flex; justify-content:space-between; font-size:calc(12px * var(--app-font-scale, 1)); color:#555;">
         <span>🖼️ Zdjęcia (${stats.photoCount} szt.): <strong>${formatBytes(stats.photoBytes)}</strong> (${photoPct.toFixed(0)}%)</span>
         <span>📝 Dane tekstowe (${stats.recordCount} rek.): <strong>${formatBytes(stats.textBytes)}</strong></span>
       </div>
@@ -3727,39 +3748,11 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
   }
 });
 
-let fontScaleObserver = null;
-
+// Skalowanie czcionki działa wyłącznie przez CSS: wszystkie rozmiary w px są mnożone przez
+// --app-font-scale (a rozmiary w rem skaluje font-size na <html>), więc wystarczy ustawić jedną zmienną.
 function applyFontScale(value) {
   const scale = Math.min(1.3, Math.max(0.85, Number(value) || 1));
-  const root = document.documentElement;
-  root.style.setProperty('--app-font-scale', String(scale));
-
-  const markFontSizes = (nodes) => {
-    const wasEnabled = root.classList.contains('font-scale-active');
-    root.classList.remove('font-scale-active');
-    nodes.forEach((node) => {
-      if (!(node instanceof HTMLElement) || node.matches('svg, svg *')) return;
-      const all = [node, ...node.querySelectorAll('*')];
-      all.forEach((el) => {
-        if (!(el instanceof HTMLElement) || el.matches('svg, svg *')) return;
-        const size = getComputedStyle(el).fontSize;
-        if (size && size !== '0px') el.style.setProperty('--base-font-size', size);
-      });
-    });
-    if (wasEnabled || scale !== 1) root.classList.add('font-scale-active');
-    else root.classList.remove('font-scale-active');
-  };
-
-  markFontSizes([document.body]);
-  if (fontScaleObserver) fontScaleObserver.disconnect();
-  fontScaleObserver = new MutationObserver((mutations) => {
-    const added = [];
-    mutations.forEach((mutation) => mutation.addedNodes.forEach((node) => {
-      if (node instanceof HTMLElement) added.push(node);
-    }));
-    if (added.length) markFontSizes(added);
-  });
-  fontScaleObserver.observe(document.body, { childList: true, subtree: true });
+  document.documentElement.style.setProperty('--app-font-scale', String(scale));
 }
 
 function applyTheme(isDark) {
@@ -4016,7 +4009,7 @@ async function init() {
   financeYearSel.addEventListener('change', refreshFinanse);
   remYearSel.addEventListener('change', loadRemanent);
 
-  syncthingDirHandle = await DB.getRawSetting('syncthing_dir_handle', null);
+  syncthingDirHandle = await DB.getSetting('syncthing_dir_handle', null);
   await updateAuthFolderUI();
   recoverableLocalSession = isActiveSession() || await DB.hasLocalData();
   document.getElementById('auth-resume-panel').style.display = recoverableLocalSession ? 'block' : 'none';
