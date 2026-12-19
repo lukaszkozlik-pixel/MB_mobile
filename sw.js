@@ -1,4 +1,4 @@
-const CACHE_NAME = 'moje-biuro-pwa-v4.3.17';
+const CACHE_NAME = 'moje-biuro-pwa-v4.3.18';
 const ASSETS = [
   './', './index.html', './styles.css', './crypto.js', './db.js',
   './app.js', './manifest.json', './icon.svg'
