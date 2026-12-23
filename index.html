@@ -69,6 +69,7 @@
     <aside class="sidebar">
       <div class="sidebar-title">MOJE BIURO</div>
       <button class="menu-btn active" data-view="pulpit">🏠 Pulpit</button>
+      <button type="button" class="menu-btn" id="btn-links-menu" aria-expanded="false" aria-controls="links-panel">🔗 Linki ▾</button>
       <button class="menu-btn" data-view="wizyty">📅 Kalendarz / Wizyty</button>
       <button class="menu-btn" data-view="dziennik">📝 Dziennik Prac</button>
       <button class="menu-btn" data-view="finanse">💰 Finanse</button>
@@ -115,17 +116,17 @@
               <div id="dashboard-finances" class="dashboard-finances"></div>
             </div>
              <div class="panel-card dash-clickable" id="dash-remanent-card" role="button" tabindex="0" title="Przejdź do spisu z natury">
-    <div class="kpi-label">📦 Remanent (bieżący rok)</div>
-    <div class="kpi-value" id="dash-remanent-value">0,00 zł</div>
-  </div>
-  <div class="panel-card dash-clickable" id="dash-fixed-assets-card" role="button" tabindex="0" title="Przejdź do środków trwałych">
-    <div class="kpi-label">🏢 Środki trwałe</div>
-    <div class="kpi-value" id="dash-fixed-assets-value">0,00 zł</div>
-  </div>
-  <div class="panel-card dash-clickable" id="dash-assets-total-card" role="button" tabindex="0" title="Przejdź do ewidencji majątku">
-    <div class="kpi-label">💼 Majątek łącznie (remanent + ŚT)</div>
-    <div class="kpi-value" id="dash-assets-total-value">0,00 zł</div>
-  </div>
+              <div class="kpi-label">📦 Remanent (bieżący rok)</div>
+              <div class="kpi-value" id="dash-remanent-value">0,00 zł</div>
+            </div>
+            <div class="panel-card dash-clickable" id="dash-fixed-assets-card" role="button" tabindex="0" title="Przejdź do środków trwałych">
+              <div class="kpi-label">🏢 Środki trwałe</div>
+              <div class="kpi-value" id="dash-fixed-assets-value">0,00 zł</div>
+            </div>
+            <div class="panel-card dash-clickable" id="dash-assets-total-card" role="button" tabindex="0" title="Przejdź do ewidencji majątku">
+              <div class="kpi-label">💼 Majątek łącznie (remanent + ŚT)</div>
+              <div class="kpi-value" id="dash-assets-total-value">0,00 zł</div>
+            </div>
           </div>
         </div>
       </section>
@@ -369,6 +370,7 @@
               <input type="text" id="remanent-search" placeholder="🔍 Szukaj towaru..." style="min-width: 220px;" />
             </div>
             <div class="row-gap">
+              <button type="button" class="btn btn-neutral btn-sm" id="btn-goto-fixed-assets">🏢 Środki trwałe ↓</button>
               <button class="btn btn-neutral btn-sm" id="btn-inv-up" title="Przesuń zaznaczony wiersz w górę">▲ Góra</button>
               <button class="btn btn-neutral btn-sm" id="btn-inv-down" title="Przesuń zaznaczony wiersz w dół">▼ Dół</button>
               <button class="btn btn-primary" id="btn-add-inv">➕ Dodaj towar</button>
@@ -609,6 +611,24 @@
       </section>
       <footer class="app-footer"><span id="app-version">Moje Biuro</span></footer>
     </main>
+
+    <!-- PANEL LINKÓW (na telefonie menu rozwijane) -->
+    <aside class="links-panel" id="links-panel" aria-label="Linki">
+      <div class="links-head">
+        <strong class="links-title">🔗 Linki</strong>
+        <button type="button" id="btn-links-edit" title="Edytuj linki" aria-label="Edytuj linki" aria-pressed="false">✏️</button>
+        <button type="button" id="btn-links-collapse" title="Zwiń panel" aria-label="Zwiń lub rozwiń panel">»</button>
+      </div>
+      <ul id="links-list"></ul>
+      <div id="links-form">
+        <input type="hidden" id="link-index" />
+        <input type="text" id="link-name" placeholder="Nazwa" aria-label="Nazwa linku" />
+        <input type="text" id="link-url" placeholder="Adres, np. biznes.gov.pl" aria-label="Adres linku" />
+        <small id="link-error" role="alert"></small>
+        <button type="button" class="btn btn-success btn-sm" id="btn-link-save">Dodaj link</button>
+        <button type="button" class="btn btn-neutral btn-sm" id="btn-link-cancel" hidden>Anuluj</button>
+      </div>
+    </aside>
   </div>
 
   <button type="button" id="floating-dashboard-home" class="floating-dashboard-home" aria-label="Wróć do pulpitu" title="Wróć do pulpitu">⌂</button>
@@ -627,15 +647,22 @@
         <input type="text" id="entry-address" placeholder="Adres klienta lub tytuł wpisu..." />
 
         <label>Przychód (zł):</label>
-        <input type="text" id="entry-revenue" inputmode="decimal" autocomplete="off" placeholder="0,00" />
+        <div class="field-with-error">
+          <input type="text" id="entry-revenue" inputmode="decimal" autocomplete="off" placeholder="0,00" />
+          <small class="field-error" id="entry-revenue-error" role="alert"></small>
+        </div>
 
         <label>Koszt (zł):</label>
-        <input type="text" id="entry-cost" inputmode="decimal" autocomplete="off" placeholder="0,00" />
+        <div class="field-with-error">
+          <input type="text" id="entry-cost" inputmode="decimal" autocomplete="off" placeholder="0,00" />
+          <small class="field-error" id="entry-cost-error" role="alert"></small>
+        </div>
       </div>
 
-      <div>
-        <div style="font-size:calc(13px * var(--app-font-scale, 1)); font-weight: 700; margin-bottom: 4px;">
-          Opis:
+      <div class="text-fs">
+        <div class="text-fs-head">
+          <span>Opis:</span>
+          <button type="button" class="btn btn-neutral btn-sm text-fs-toggle" aria-pressed="false">⛶ Powiększ</button>
         </div>
         <div class="editor-toolbar">
           <button type="button" class="btn btn-neutral btn-sm" data-cmd="bold"><b>B</b></button>
@@ -766,12 +793,16 @@
 
         <label>Ilość:</label>
         <input type="number" id="inv-qty" step="1" min="0" value="0" />
+        <button type="button" class="btn btn-success" data-step-target="inv-qty" data-step="1"> + </button>
+        <button type="button" class="btn btn-danger" data-step-target="inv-qty" data-step="-1"> - </button>
 
         <label>Wartość razem:</label>
         <strong id="inv-calc-value">0.00 zł</strong>
 
         <label>Stan rzeczywisty:</label>
         <input type="number" id="inv-actual" step="1" min="0" value="0" />
+        <button type="button" class="btn btn-success" data-step-target="inv-actual" data-step="1"> + </button>
+        <button type="button" class="btn btn-danger" data-step-target="inv-actual" data-step="-1"> - </button>
 
         <label>Nadwyżka/Brak:</label>
         <strong id="inv-calc-diff">0</strong>
@@ -896,7 +927,13 @@
         <input type="checkbox" id="note-urgent" style="width:18px; height:18px;" />
 
         <label>Treść:</label>
-        <textarea id="note-content" rows="6" placeholder="Wpisz treść notatki..."></textarea>
+        <div class="text-fs">
+          <div class="text-fs-head">
+            <span>Treść notatki</span>
+            <button type="button" class="btn btn-neutral btn-sm text-fs-toggle" aria-pressed="false">⛶ Powiększ</button>
+          </div>
+          <textarea id="note-content" rows="6" placeholder="Wpisz treść notatki..."></textarea>
+        </div>
         <label>Checklista:</label>
         <div class="note-checklist-editor">
           <div id="note-checklist-items" class="note-checklist-items"></div>

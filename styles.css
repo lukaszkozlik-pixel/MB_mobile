@@ -1649,3 +1649,90 @@ pre, code, kbd, samp { font-size: calc(13px * var(--app-font-scale, 1)); }
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
+
+
+/* Pełnoekranowe pisanie */
+.text-fs { min-width: 0; }
+.text-fs-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; font-size:calc(13px * var(--app-font-scale, 1)); font-weight:700; }
+.text-fs textarea { width:100%; }
+.text-fs.is-fs {
+  position:fixed; left:0; right:0; top:var(--vv-top, 0px); height:var(--vv-height, 100dvh);
+  z-index:1000; display:flex; flex-direction:column; box-sizing:border-box;
+  padding:8px; background:#fff;
+}
+html.dark-theme .text-fs.is-fs { background:#202b36; }
+.text-fs.is-fs .text-fs-head, .text-fs.is-fs .editor-toolbar { flex:0 0 auto; }
+.text-fs.is-fs .editor-toolbar { margin-bottom:8px; }
+.text-fs.is-fs .rich-editor,
+.text-fs.is-fs textarea {
+  flex:1 1 0; min-height:0; max-height:none; width:100%; box-sizing:border-box;
+  overflow-y:auto; resize:none; overscroll-behavior:contain;
+  font-size:calc(16px * var(--app-font-scale, 1));
+}
+/* na telefonie pasek w jednym wierszu, przewijany palcem w bok */
+@media (max-width:960px) {
+  .text-fs.is-fs .editor-toolbar { flex-wrap:nowrap; overflow-x:auto; }
+  .text-fs.is-fs .editor-toolbar > * { flex:0 0 auto; }
+}
+
+/* Komunikat błędu pod polem */
+.field-with-error { min-width:0; }
+.field-with-error input { width:100%; box-sizing:border-box; }
+.field-with-error input[aria-invalid="true"] { border-color:#e74c3c; }
+.field-error { display:block; margin-top:4px; color:#e74c3c; font-weight:700; font-size:calc(12px * var(--app-font-scale, 1)); }
+.field-error:empty { display:none; }
+
+/* Telefon: pasek pod tekstem, żeby nie zasłaniał go systemowy dymek zaznaczania */
+@media (max-width:960px) {
+  .text-fs.is-fs .editor-toolbar { order:1; margin:8px 0 0; }
+  /* miejsce na dymek nad pierwszą linią tekstu */
+  .text-fs.is-fs .rich-editor { padding-top:56px; }
+}
+
+/* Telefon: pasek widoczny dopiero po wejściu w pole tekstowe */
+@media (max-width:960px) {
+  .text-fs:not(.is-fs) .editor-toolbar { display:none; }
+}
+
+/* Panel linków — tylko duży ekran */
+.links-panel { width:230px; flex-shrink:0; display:flex; flex-direction:column; gap:8px; padding:10px; overflow-y:auto; background:#2c3e50; color:#ecf0f1; }
+.links-head { display:flex; align-items:center; gap:4px; }
+.links-title { flex:1; }
+.links-panel .links-head button, .links-actions button { border:0; background:transparent; color:inherit; cursor:pointer; padding:4px 6px; border-radius:4px; }
+.links-panel button[aria-pressed="true"] { background:#1abc9c; }
+.links-panel .links-head button:hover, .links-actions button:hover { background:#34495e; }
+#links-list { list-style:none; margin:0; padding:0; }
+#links-list li { padding:6px 0; border-bottom:1px solid #3d5166; }
+#links-list a { display:block; color:#ecf0f1; text-decoration:none; overflow-wrap:anywhere; }
+#links-list a:hover { color:#1abc9c; }
+.links-actions { display:flex; justify-content:flex-end; }
+.links-empty { color:#aab7c4; font-size:calc(12px * var(--app-font-scale, 1)); }
+#links-form { display:none; flex-direction:column; gap:6px; }
+.links-panel.editing #links-form { display:flex; }
+#links-form input { width:100%; box-sizing:border-box; }
+#links-form [hidden] { display:none; }
+#link-error { color:#ff8a80; font-weight:700; }
+#link-error:empty { display:none; }
+.links-panel.collapsed { width:40px; padding:10px 4px; }
+.links-panel.collapsed > :not(.links-head), .links-panel.collapsed .links-head > :not(#btn-links-collapse) { display:none; }
+@media (max-width:960px) { .links-panel { display:none; } }
+@media print { .links-panel { display:none; } }
+
+/* Linki na telefonie i tablecie: menu rozwijane */
+#btn-links-menu { display:none; }
+@media screen and (max-width:960px) {
+  #btn-links-menu { display:block; }
+  .links-panel.mobile-open,
+  .links-panel.mobile-open.collapsed {
+    display:flex; position:fixed; z-index:1300; top:var(--links-top, 58px); left:8px; right:8px;
+    width:auto; max-width:420px; max-height:calc(100dvh - var(--links-top, 58px) - 12px);
+    box-sizing:border-box; padding:12px; border-radius:0 0 10px 10px; box-shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  /* zwijanie panelu dotyczy tylko dużego ekranu */
+  .links-panel.mobile-open #btn-links-collapse { display:none; }
+  .links-panel.mobile-open.collapsed > :not(.links-head):not(#links-form) { display:block; }
+  .links-panel.mobile-open.collapsed .links-head > :not(#btn-links-collapse) { display:block; }
+  .links-panel.mobile-open.collapsed.editing #links-form { display:flex; }
+  .links-panel.mobile-open #links-list a { padding:8px 0; }
+  .links-panel.mobile-open .links-head button, .links-panel.mobile-open .links-actions button { min-width:40px; min-height:40px; }
+}

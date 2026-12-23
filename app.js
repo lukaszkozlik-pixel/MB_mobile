@@ -928,8 +928,9 @@ function openEntryModal(row = null) {
   document.getElementById('entry-id').value = row && row.id ? row.id : '';
   document.getElementById('entry-date').value = row ? row.date : selectedDate;
   document.getElementById('entry-address').value = row ? row.address : '';
-  document.getElementById('entry-revenue').value = row ? String(row.revenue ?? 0).replace('.', ',') : '0';
-  document.getElementById('entry-cost').value = row ? String(row.cost ?? 0).replace('.', ',') : '0';
+  document.getElementById('entry-revenue').value = row && Number(row.revenue) ? String(row.revenue).replace('.', ',') : '';
+  document.getElementById('entry-cost').value = row && Number(row.cost) ? String(row.cost).replace('.', ',') : '';
+  ['entry-revenue', 'entry-cost'].forEach((id) => setFieldError(document.getElementById(id), ''));
   entryEditor.innerHTML = row ? sanitizeRichHtml(row.description_html) : '';
   entryDraftPhotos = row && Array.isArray(row.photos) ? row.photos.map(normalizeNotePhoto).filter(Boolean) : [];
   document.getElementById('entry-photos-input').value = '';
@@ -1024,6 +1025,56 @@ document.getElementById('btn-apply-custom-colors').addEventListener('click', () 
 
 document.getElementById('btn-add-entry').addEventListener('click', () => openEntryModal(null));
 document.getElementById('btn-cancel-entry').addEventListener('click', () => entryModal.classList.remove('open'));
+
+// Pełnoekranowe pisanie (wpis dziennika i notatka)
+const smallScreen = window.matchMedia('(max-width: 960px)');
+
+// wysokość widocznego obszaru, czyli ekranu bez klawiatury telefonu
+function syncVisibleArea() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  document.documentElement.style.setProperty('--vv-top', `${vv.offsetTop}px`);
+  document.documentElement.style.setProperty('--vv-height', `${vv.height}px`);
+}
+window.visualViewport?.addEventListener('resize', syncVisibleArea);
+window.visualViewport?.addEventListener('scroll', syncVisibleArea);
+
+function setTextFullscreen(box, on) {
+  const toggle = box.querySelector('.text-fs-toggle');
+  syncVisibleArea();
+  box.classList.toggle('is-fs', on);
+  toggle.textContent = on ? '✕ Zmniejsz' : '⛶ Powiększ';
+  toggle.setAttribute('aria-pressed', String(on));
+}
+
+document.querySelectorAll('.text-fs').forEach((box) => {
+  const field = box.querySelector('textarea, [contenteditable="true"]');
+  const toggle = box.querySelector('.text-fs-toggle');
+
+  // na telefonie i tablecie powiększamy po dotknięciu pola
+  field.addEventListener('click', () => {
+    if (smallScreen.matches && !box.classList.contains('is-fs')) setTextFullscreen(box, true);
+  });
+
+  toggle.addEventListener('mousedown', (event) => event.preventDefault());
+  toggle.addEventListener('click', () => {
+    const on = !box.classList.contains('is-fs');
+    setTextFullscreen(box, on);
+    if (on) field.focus();
+    else field.blur(); // chowa klawiaturę
+  });
+
+  // zamknięcie okna zawsze kończy tryb pełnoekranowy
+  const modal = box.closest('.modal-backdrop');
+  new MutationObserver(() => {
+    if (!modal.classList.contains('open')) setTextFullscreen(box, false);
+  }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  document.querySelectorAll('.text-fs.is-fs').forEach((box) => setTextFullscreen(box, false));
+});
 
 // Zdjęcia zapisujemy jako WebP 93%, bez zmiany wymiarów.
 // Jeśli przeglądarka nie obsługuje dekodowania/enkodowania danego formatu,
@@ -1148,25 +1199,25 @@ function validateHighlightedAmounts() {
   return true;
 }
 
+function setFieldError(input, message) {
+  document.getElementById(`${input.id}-error`).textContent = message;
+  input.setAttribute('aria-invalid', message ? 'true' : 'false');
+}
+
+['entry-revenue', 'entry-cost'].forEach((id) => {
+  const input = document.getElementById(id);
+  input.addEventListener('input', () => setFieldError(input, ''));
+});
+
 function parseJournalAmount(input, label) {
   const raw = input.value;
+  setFieldError(input, '');
   if (raw.trim() === '') return 0;
   if (!/^\d+(,\d{1,2})?$/.test(raw)) {
-    input.setCustomValidity(`${label}: wpisz kwotę jako liczbę, np. 300,50. Nie używaj kropek ani spacji.`);
-    input.reportValidity();
-    input.focus();
-    input.setCustomValidity('');
+    setFieldError(input, `${label}: błędna kwota. Wpisz np. 300,50 (bez kropek i spacji).`);
     return null;
   }
-  const value = Number(raw.replace(',', '.'));
-  if (!Number.isFinite(value) || value < 0) {
-    input.setCustomValidity(`${label}: kwota musi być liczbą nieujemną.`);
-    input.reportValidity();
-    input.focus();
-    input.setCustomValidity('');
-    return null;
-  }
-  return value;
+  return Number(raw.replace(',', '.'));
 }
 
 document.getElementById('btn-save-entry').addEventListener('click', async () => {
@@ -1175,9 +1226,11 @@ document.getElementById('btn-save-entry').addEventListener('click', async () => 
   const revenueInput = document.getElementById('entry-revenue');
   const costInput = document.getElementById('entry-cost');
   const revenue = parseJournalAmount(revenueInput, 'Przychód');
-  if (revenue === null) return;
   const cost = parseJournalAmount(costInput, 'Koszt');
-  if (cost === null) return;
+  if (revenue === null || cost === null) {
+    (revenue === null ? revenueInput : costInput).focus();
+    return;
+  }
 
   const id = document.getElementById('entry-id').value;
   const payload = {
@@ -1964,6 +2017,22 @@ document.getElementById('inv-price').addEventListener('input', recalcInvModal);
 document.getElementById('inv-qty').addEventListener('input', recalcInvModal);
 document.getElementById('inv-actual').addEventListener('input', recalcInvModal);
 
+// Przyciski + / - przy polach ilości w formularzu towaru
+function changeInputValue(inputId, delta) {
+  const input = document.getElementById(inputId);
+  const current = parseFloat(input.value) || 0;
+  // zaokrąglenie do 3 miejsc (np. kg), bez schodzenia poniżej zera
+  input.value = Math.max(0, Math.round((current + delta) * 1000) / 1000);
+  // to samo zdarzenie co przy ręcznym wpisaniu: przelicza wartość i różnicę
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+document.querySelectorAll('[data-step-target]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    changeInputValue(btn.dataset.stepTarget, Number(btn.dataset.step));
+  });
+});
+
 document.getElementById('inv-image-file').addEventListener('change', (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -1996,6 +2065,10 @@ document.getElementById('btn-clear-inv-img').addEventListener('click', () => {
 });
 
 document.getElementById('btn-add-inv').addEventListener('click', () => openInvModal(null));
+document.getElementById('btn-goto-fixed-assets').addEventListener('click', () => {
+  const card = document.getElementById('fixed-assets-table-body').closest('.panel-card');
+  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 document.getElementById('btn-cancel-inv').addEventListener('click', () => invModal.classList.remove('open'));
 document.getElementById('btn-inv-up').addEventListener('click', () => moveInventoryRow(-1));
 document.getElementById('btn-inv-down').addEventListener('click', () => moveInventoryRow(1));
@@ -3284,6 +3357,181 @@ DRAFTABLE_MODAL_IDS.forEach((id) => {
   if (modal) draftModalObserver.observe(modal, { attributes: true, attributeFilter: ['class'] });
 });
 
+// =======================================================
+// PANEL LINKÓW
+// =======================================================
+// Linki siedzą w ustawieniach, więc trafiają do eksportu i importu bazy.
+let quickLinks = [];
+let linksEditing = false;
+
+async function loadLinks() {
+  const saved = await DB.getSetting('quick_links', []);
+  quickLinks = Array.isArray(saved) ? saved : [];
+  resetLinkForm();
+  renderLinks();
+}
+
+async function saveLinks() {
+  await DB.saveRawSetting('quick_links', quickLinks);
+  await DB.markDirty(); // zmiana ma zostać uwzględniona w kopii bazy
+  renderLinks();
+}
+
+// dopisuje https:// i przepuszcza tylko adresy stron
+function normalizeLinkUrl(value) {
+  const raw = value.trim();
+  if (!raw || /\s/.test(raw)) return null;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function resetLinkForm() {
+  document.getElementById('link-index').value = '';
+  document.getElementById('link-name').value = '';
+  document.getElementById('link-url').value = '';
+  document.getElementById('link-error').textContent = '';
+  document.getElementById('btn-link-save').textContent = 'Dodaj link';
+  document.getElementById('btn-link-cancel').hidden = true;
+}
+
+function linkButton(label, title, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = label;
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+async function moveLink(index, step) {
+  const target = index + step;
+  if (target < 0 || target >= quickLinks.length) return;
+  [quickLinks[index], quickLinks[target]] = [quickLinks[target], quickLinks[index]];
+  resetLinkForm();
+  await saveLinks();
+}
+
+function renderLinks() {
+  const list = document.getElementById('links-list');
+  list.textContent = '';
+  if (!quickLinks.length) {
+    const empty = document.createElement('li');
+    empty.className = 'links-empty';
+    empty.textContent = 'Brak linków. Kliknij ✏️, aby dodać.';
+    list.append(empty);
+    return;
+  }
+  quickLinks.forEach((item, index) => {
+    const row = document.createElement('li');
+    const link = document.createElement('a');
+    link.textContent = item.name;
+    link.title = item.url;
+    link.href = normalizeLinkUrl(item.url) || '#';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    row.append(link);
+
+    if (linksEditing) {
+      const actions = document.createElement('span');
+      actions.className = 'links-actions';
+      actions.append(
+        linkButton('▲', 'W górę', () => moveLink(index, -1)),
+        linkButton('▼', 'W dół', () => moveLink(index, 1)),
+        linkButton('✏️', 'Edytuj', () => {
+          document.getElementById('link-index').value = String(index);
+          document.getElementById('link-name').value = item.name;
+          document.getElementById('link-url').value = item.url;
+          document.getElementById('link-error').textContent = '';
+          document.getElementById('btn-link-save').textContent = 'Zapisz';
+          document.getElementById('btn-link-cancel').hidden = false;
+          document.getElementById('link-name').focus();
+        }),
+        linkButton('🗑', 'Usuń', async () => {
+          if (!confirm(`Usunąć link „${item.name}”?`)) return;
+          quickLinks.splice(index, 1);
+          resetLinkForm();
+          await saveLinks();
+        })
+      );
+      row.append(actions);
+    }
+    list.append(row);
+  });
+}
+
+async function submitLink() {
+  const url = normalizeLinkUrl(document.getElementById('link-url').value);
+  if (!url) {
+    document.getElementById('link-error').textContent = 'Błędny adres. Wpisz np. biznes.gov.pl';
+    return;
+  }
+  const name = document.getElementById('link-name').value.trim() || new URL(url).hostname;
+  const index = document.getElementById('link-index').value;
+  if (index === '') quickLinks.push({ name, url });
+  else quickLinks[Number(index)] = { name, url };
+  resetLinkForm();
+  await saveLinks();
+}
+
+document.getElementById('btn-link-save').addEventListener('click', submitLink);
+document.getElementById('btn-link-cancel').addEventListener('click', resetLinkForm);
+document.getElementById('links-form').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && event.target.tagName === 'INPUT') submitLink();
+});
+
+document.getElementById('btn-links-edit').addEventListener('click', (event) => {
+  linksEditing = !linksEditing;
+  event.currentTarget.setAttribute('aria-pressed', String(linksEditing));
+  const panel = document.getElementById('links-panel');
+  panel.classList.toggle('editing', linksEditing);
+  if (linksEditing) setLinksCollapsed(false);
+  resetLinkForm();
+  renderLinks();
+});
+
+function setLinksCollapsed(collapsed) {
+  document.getElementById('links-panel').classList.toggle('collapsed', collapsed);
+  document.getElementById('btn-links-collapse').textContent = collapsed ? '«' : '»';
+  try { localStorage.setItem('links_panel_collapsed', collapsed ? '1' : '0'); } catch (_) {}
+}
+document.getElementById('btn-links-collapse').addEventListener('click', () => {
+  setLinksCollapsed(!document.getElementById('links-panel').classList.contains('collapsed'));
+});
+
+// Telefon i tablet: ten sam panel otwierany jako menu rozwijane
+const linksMenuButton = document.getElementById('btn-links-menu');
+
+function setLinksMenu(open) {
+  const panel = document.getElementById('links-panel');
+  if (open) {
+    const top = document.querySelector('.sidebar').getBoundingClientRect().bottom;
+    panel.style.setProperty('--links-top', `${top}px`);
+  }
+  panel.classList.toggle('mobile-open', open);
+  linksMenuButton.setAttribute('aria-expanded', String(open));
+}
+
+linksMenuButton.addEventListener('click', () => {
+  setLinksMenu(linksMenuButton.getAttribute('aria-expanded') !== 'true');
+});
+
+// dotknięcie poza menu je zamyka
+document.addEventListener('pointerdown', (event) => {
+  if (!event.target.closest('#links-panel, #btn-links-menu')) setLinksMenu(false);
+});
+document.getElementById('links-list').addEventListener('click', (event) => {
+  if (event.target.closest('a')) setLinksMenu(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') setLinksMenu(false);
+});
+try { setLinksCollapsed(localStorage.getItem('links_panel_collapsed') === '1'); } catch (_) {}
+
 async function finalizeSessionLogin(password) {
   if (!document.getElementById('database-progress-overlay')?.classList.contains('is-visible')) {
     showDatabaseProgress('Wczytywanie danych aplikacji', 'Ładowanie ustawień…', 70);
@@ -3299,6 +3547,7 @@ async function finalizeSessionLogin(password) {
   if (backupPassEl) backupPassEl.value = password || '';
 
   await loadSettingsUI();
+  await loadLinks();
   updateDatabaseProgress(78, 'Wczytywanie dziennika i kalendarza…');
   await refreshDziennik();
   await refreshWizyty();
@@ -3497,6 +3746,8 @@ async function performLogoutAndSave(pass) {
     document.getElementById('notes-list').innerHTML = '';
     document.getElementById('remanent-table-body').innerHTML = '';
     document.getElementById('wycena-table-body').innerHTML = '';
+    quickLinks = [];
+    renderLinks();
 
     document.getElementById('logout-confirm-modal').classList.remove('open');
     document.getElementById('logout-password-modal').classList.remove('open');
@@ -3732,6 +3983,7 @@ document.getElementById('btn-import-encrypted').addEventListener('click', async 
     sessionPassword = pass;
     markActiveSession();
     await loadSettingsUI();
+    await loadLinks();
     await refreshDziennik();
     await refreshWizyty();
     await loadRemanent();
