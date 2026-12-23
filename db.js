@@ -872,7 +872,7 @@ async copyInventoryYear(fromYear, toYear) {
       throw new Error('Plik bazy jest niekompletny lub zawiera nieprawidłowe tabele. Nie zmieniono lokalnych danych.');
     }
 
-    const localRev = Number(await this.getRawSetting('local_revision', 0)) || 0;
+    const localRev = Number(await this.getSetting('local_revision', 0)) || 0;
     const fileRev = Number(snapshot.revision) || 0;
 
     if (!force && fileRev > 0 && localRev > fileRev) {
@@ -911,7 +911,7 @@ async copyInventoryYear(fromYear, toYear) {
       }
     }
 
-    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
+    const dirHandle = await this.getSetting('syncthing_dir_handle', null);
     const db = await openDB();
     const tx = db.transaction(stores, 'readwrite');
     const done = txDone(tx);
@@ -957,15 +957,15 @@ async copyInventoryYear(fromYear, toYear) {
     ];
     const counts = await Promise.all(stores.map((name) => reqToPromise(db.transaction(name, 'readonly').objectStore(name).count())));
     if (counts.some((count) => count > 0)) return true;
-    const revision = Number(await this.getRawSetting('local_revision', 0)) || 0;
-    const draft = await this.getRawSetting('active_form_draft', null);
-    const checklistDraft = await this.getRawSetting('active_checklist_draft', null);
+    const revision = Number(await this.getSetting('local_revision', 0)) || 0;
+    const draft = await this.getSetting('active_form_draft', null);
+    const checklistDraft = await this.getSetting('active_checklist_draft', null);
     return revision > 0 || Boolean(draft) || Boolean(checklistDraft);
   },
 
   async clearWorkingData() {
     const db = await openDB();
-    const dirHandle = await this.getRawSetting('syncthing_dir_handle', null);
+    const dirHandle = await this.getSetting('syncthing_dir_handle', null);
     const stores = [
       'transactions', 'inventory', 'fixed_assets', 'settings',
       'visits', 'notes', 'valuation_items', 'valuation_archive', 'day_checklists'

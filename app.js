@@ -1,7 +1,7 @@
 import { DB } from './db.js';
 import { encryptBackupObject, decryptBackupFileText } from './crypto.js';
 
-const APP_VERSION = '4.3.19';
+const APP_VERSION = '4.3.20';
 
 function showDatabaseProgress(title, message = 'Przygotowywanie…', percent = 2) {
   const overlay = document.getElementById('database-progress-overlay');
